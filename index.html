@@ -1,0 +1,3093 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Makro Store 10 — ระบบใบเบิกสินค้า Transfer / Purchase Requisition</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Sarabun for clean Thai/English UI & Print -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- SheetJS for real Excel (.xlsx/.xls/.csv) ItemList importing -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Sarabun', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            sarabun: ['Sarabun', 'sans-serif'],
+          },
+          colors: {
+            makro: {
+              red: '#E31837',
+              darkRed: '#B81029',
+              lightRed: '#FFF1F3',
+            },
+            ios: {
+              bg: '#F5F5F7',
+              card: '#FFFFFF',
+              border: '#E5E5EA',
+              text: '#1D1D1F',
+              subtext: '#86868B',
+              blue: '#007AFF',
+              green: '#34C759',
+              orange: '#FF9500',
+            }
+          },
+          boxShadow: {
+            'ios': '0 4px 20px -2px rgba(0, 0, 0, 0.05), 0 1px 3px 0 rgba(0, 0, 0, 0.03)',
+            'ios-lg': '0 12px 32px -4px rgba(0, 0, 0, 0.08), 0 4px 12px -2px rgba(0, 0, 0, 0.04)',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', 'Sarabun', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F5F5F7;
+      color: #1D1D1F;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #D1D1D6;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #AEAEB2;
+    }
+
+    /* Glassmorphism utility */
+    .glass-nav {
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+
+    /* Print Layout (A4 Duplex Front & Back) */
+    #print-container {
+      display: none;
+    }
+
+    @media print {
+      /* Full-sheet A4: the page box IS the sheet; inner padding keeps content clear of printer edges */
+      @page {
+        size: A4 portrait;
+        margin: 0;
+      }
+
+      html, body {
+        background: #FFFFFF !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        font-family: 'Sarabun', 'Inter', sans-serif !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      /* Hide Screen UI */
+      #app-shell, #toast-container, .no-print {
+        display: none !important;
+      }
+
+      /* Show Print View */
+      #print-container {
+        display: block !important;
+        width: 210mm;
+        margin: 0;
+        padding: 0;
+      }
+
+      .print-page {
+        width: 210mm;
+        height: 296.4mm;               /* 297mm sheet minus a hair so it never spills onto a blank 3rd page */
+        box-sizing: border-box;
+        padding: 9mm 10mm 8mm 10mm;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        page-break-after: always;
+        break-after: page;
+        position: relative;
+        background: #FFFFFF;
+      }
+
+      /* Front: header + purpose + table (table stretches to fill) + signature block */
+      .print-form-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+      .print-table-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+      .print-table-wrap .makro-form-table { flex: 1 1 auto; height: 100%; }
+      .print-sign-block { flex: 0 0 auto; }
+
+      /* Back: reference tables stretch to fill the sheet */
+      .print-ref-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 5mm; }
+      .print-ref-col { min-height: 0; display: flex; flex-direction: column; gap: 3mm; }
+      .print-ref-wrap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+      .print-ref-wrap .ref-table { flex: 1 1 auto; height: 100%; }
+
+      .print-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      /* Exact Makro Requisition Form Table Styling */
+      .makro-form-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      .makro-form-table th {
+        background-color: #D9D9D9 !important;
+        border: 1px solid #000000;
+        padding: 4px 3px;
+        font-size: 10.5px;
+        white-space: nowrap;
+        font-weight: 700;
+        text-align: center;
+        color: #000000;
+      }
+      .makro-form-table td {
+        border: 1px solid #000000;
+        padding: 2px 5px;
+        height: 19px;
+        color: #000000;
+        vertical-align: middle;
+      }
+      .makro-total-row td {
+        background-color: #D9D9D9 !important;
+        font-weight: 700;
+        height: 23px;
+      }
+
+      /* Page 2 Reason Code Reference Tables */
+      .ref-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 8.8px;
+        line-height: 1.2;
+      }
+      .ref-table th {
+        background-color: #D9D9D9 !important;
+        border-top: 1px solid #000;
+        border-bottom: 1px solid #000;
+        padding: 2px 3px;
+        text-align: left;
+        font-weight: 700;
+      }
+      .ref-table td {
+        border-bottom: 0.5px solid #B0B0B0;
+        padding: 1.4px 3px;
+        vertical-align: middle;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Admin password modal -->
+  <div id="admin-modal" class="no-print hidden fixed inset-0 z-[65] bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-white rounded-3xl shadow-ios-lg border border-ios-border p-6">
+      <h3 class="text-base font-bold text-ios-text">🔒 ใส่รหัสผ่านเพื่อแก้ไข</h3>
+      <p class="text-xs text-ios-subtext mt-1">ต้องใช้รหัสผ่านสำหรับแก้ไขสมุดคุมเลขที่ และอัพโหลด/แก้ไข ItemList</p>
+      <input type="password" id="admin-password-input" autocomplete="off" placeholder="รหัสผ่าน" onkeydown="if(event.key==='Enter'){event.preventDefault();submitAdminPassword();}" class="mt-4 w-full px-3.5 py-3 rounded-xl bg-gray-50 border border-gray-200 text-base font-semibold tracking-widest focus:bg-white focus:border-ios-blue focus:outline-none" />
+      <p id="admin-error" class="text-xs text-makro-red font-medium h-4 mt-1.5"></p>
+      <div class="mt-3 flex justify-end gap-2">
+        <button type="button" onclick="closeAdminModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700">ยกเลิก</button>
+        <button type="button" onclick="submitAdminPassword()" class="px-4 py-2 rounded-xl text-sm font-bold bg-makro-red hover:bg-makro-darkRed text-white">ปลดล็อก</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import progress overlay -->
+  <div id="import-overlay" class="no-print hidden fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4">
+    <div class="w-full max-w-xs bg-white rounded-3xl shadow-ios-lg p-6 text-center">
+      <div class="mx-auto w-10 h-10 rounded-full border-4 border-gray-200 border-t-makro-red animate-spin"></div>
+      <div id="import-overlay-title" class="mt-4 text-sm font-bold text-ios-text"></div>
+      <div id="import-overlay-sub" class="mt-1 text-xs text-ios-subtext"></div>
+    </div>
+  </div>
+
+  <!-- Pre-print check modal -->
+  <div id="issue-modal" class="no-print hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-lg bg-white rounded-3xl shadow-ios-lg border border-ios-border p-6">
+      <h3 id="issue-modal-title" class="text-base font-bold text-ios-text"></h3>
+      <ul id="issue-modal-list" class="mt-3 space-y-2 max-h-72 overflow-y-auto text-sm"></ul>
+      <div id="issue-modal-actions" class="mt-5 flex justify-end gap-2"></div>
+    </div>
+  </div>
+
+  <!-- Void modal -->
+  <div id="void-modal" class="no-print hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-ios-lg border border-ios-border p-6">
+      <h3 class="text-base font-bold text-ios-text">ยกเลิกใบเบิกเลขที่ <span id="void-doc-no" class="text-makro-red"></span></h3>
+      <p class="text-xs text-ios-subtext mt-1">เลขที่ยังอยู่ในสมุดคุม (ไม่ถูกลบและไม่ถูกนำกลับมาใช้ซ้ำ) และจะไม่นับรวมใน Dashboard</p>
+      <label class="block text-xs font-semibold text-gray-600 mt-4 mb-1.5">เหตุผลที่ยกเลิก</label>
+      <select id="void-reason" class="w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-semibold focus:bg-white focus:border-ios-blue focus:outline-none">
+        <option value="">— เลือกเหตุผล —</option>
+        <option>กรอกข้อมูลผิด</option>
+        <option>ไม่ได้ใช้ใบเบิกนี้แล้ว</option>
+        <option>พิมพ์เสีย / กระดาษเสีย</option>
+        <option>ออกเลขที่ผิด / เลขซ้ำ</option>
+        <option>อื่นๆ</option>
+      </select>
+      <input type="text" id="void-note" placeholder="หมายเหตุเพิ่มเติม (จำเป็นถ้าเลือก อื่นๆ)" class="mt-2 w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm focus:bg-white focus:border-ios-blue focus:outline-none" />
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" onclick="closeVoidModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700">ปิด</button>
+        <button type="button" onclick="confirmVoid()" class="px-4 py-2 rounded-xl text-sm font-bold bg-gray-900 hover:bg-gray-800 text-white">ยืนยันยกเลิกใบเบิก</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       2. MAIN APPLICATION SHELL
+       ===================================================================== -->
+  <div id="app-shell" class="flex-1 flex flex-col">
+    <!-- Top Glassmorphic Navigation Bar -->
+    <header class="sticky top-0 z-30 glass-nav border-b border-ios-border/80">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <!-- Brand & Store Info -->
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-makro-red flex items-center justify-center text-white font-extrabold text-lg shadow-sm">
+            m
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-base tracking-tight text-ios-text">Makro Store 10</span>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-red-50 text-makro-red border border-red-100">
+                TRANSFER SYSTEM
+              </span>
+            </div>
+            <p class="text-[11px] text-ios-subtext hidden sm:block">ระบบออกใบเบิกสินค้า • สมุดคุมเลขที่ • สรุปรายเดือน</p>
+          </div>
+        </div>
+
+        <!-- Center Navigation Pills -->
+        <nav class="flex items-center bg-gray-200/70 p-1 rounded-2xl overflow-x-auto max-w-full">
+          <button onclick="switchTab('form')" id="nav-form" class="nav-tab px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 whitespace-nowrap bg-white text-ios-text shadow-sm">
+            <i data-lucide="file-plus-2" class="w-4 h-4 text-makro-red"></i>
+            <span>สร้างใบเบิก</span>
+          </button>
+          <button onclick="switchTab('control')" id="nav-control" class="nav-tab px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-gray-600 hover:text-ios-text transition flex items-center gap-1.5 whitespace-nowrap">
+            <i data-lucide="book-open-check" class="w-4 h-4"></i>
+            <span>สมุดคุมเบิก</span>
+            <span id="badge-doc-count" class="ml-0.5 px-1.5 py-0.2 text-[10px] rounded-full bg-gray-300/80 text-gray-800 font-bold">0</span>
+          </button>
+          <button onclick="switchTab('dashboard')" id="nav-dashboard" class="nav-tab px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-gray-600 hover:text-ios-text transition flex items-center gap-1.5 whitespace-nowrap">
+            <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+            <span>Dashboard สรุปยอด</span>
+          </button>
+          <button onclick="switchTab('items')" id="nav-items" class="nav-tab px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-gray-600 hover:text-ios-text transition flex items-center gap-1.5 whitespace-nowrap">
+            <i data-lucide="database" class="w-4 h-4"></i>
+            <span>ItemList & ราคา</span>
+          </button>
+        </nav>
+
+        <!-- Admin mode (password for Control Book / ItemList editing) -->
+        <div class="flex items-center gap-2.5">
+          <button type="button" id="admin-toggle-btn" onclick="toggleAdminLock()" title="ปลดล็อก/ล็อก การแก้ไขสมุดคุมและ ItemList" class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-semibold text-gray-700 border border-gray-200 transition">
+            <span id="admin-toggle-label">🔒 โหมดผู้ดูแล: ล็อก</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+
+      <!-- =================================================================
+           TAB 1: TRANSFER / PURCHASE REQUISITION FORM
+           ================================================================= -->
+      <section id="tab-form" class="space-y-5">
+        <!-- Draft restored banner -->
+        <div id="draft-banner" class="hidden bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span id="draft-banner-text"></span>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="startNewFormClicked()" class="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-semibold hover:bg-amber-100">ทิ้งแบบร่าง / เริ่มใบใหม่</button>
+            <button type="button" onclick="hideDraftBanner()" class="px-2 py-1.5 rounded-xl text-xs font-semibold hover:bg-amber-100">ปิด</button>
+          </div>
+        </div>
+        <!-- Top Action & Concurrency Sequence Status Bar -->
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-ios border border-ios-border flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <!-- Live Reserved Number Pill -->
+            <div class="flex items-center gap-3 bg-makro-lightRed border border-red-200/80 px-4 py-2.5 rounded-2xl">
+              <div>
+                <div class="text-[10px] font-bold uppercase tracking-wider text-makro-red flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-makro-red animate-ping"></span>
+                  เลขที่ใบเบิก (จองอัตโนมัติ)
+                </div>
+                <div class="flex items-center gap-2 mt-0.5">
+                  <input type="text" id="doc-no-input" class="text-xl font-extrabold text-ios-text bg-transparent border-b border-dashed border-red-300 focus:outline-none focus:border-makro-red w-32 tracking-wider" />
+                  <button type="button" onclick="reserveNextSequence(true)" title="รีเฟรช / จองเลขถัดไป" class="p-1.5 rounded-lg bg-white hover:bg-red-100 text-makro-red shadow-xs transition">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lock Info -->
+            <div class="text-xs text-ios-subtext space-y-0.5">
+              <div class="flex items-center gap-1.5 text-emerald-700 font-medium">
+                <i data-lucide="shield-check" class="w-4 h-4 text-emerald-600"></i>
+                <span id="lock-status-text">ระบบป้องกันเลขที่ซ้ำทำงานอยู่ (Atomic Lock)</span>
+              </div>
+              <p class="text-[11px]">รูปแบบ: Store <b class="text-ios-text">10</b> + ปี <b class="text-ios-text" id="lbl-yy">26</b> + เดือน <b class="text-ios-text" id="lbl-mm">12</b> + เลขรัน</p>
+            </div>
+          </div>
+
+          <!-- Primary Action Buttons -->
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" onclick="startNewFormClicked()" class="px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 transition flex items-center gap-1.5">
+            <i data-lucide="file-plus" class="w-4 h-4"></i>
+            <span>ใบเบิกใหม่</span>
+          </button>
+          <button type="button" onclick="saveRequisition()" class="px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold bg-gray-900 hover:bg-gray-800 text-white transition flex items-center gap-1.5">
+            <i data-lucide="save" class="w-4 h-4"></i>
+            <span>บันทึกสมุดคุม</span>
+          </button>
+          <button type="button" onclick="saveAndPrintDuplex()" class="px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold bg-makro-red hover:bg-makro-darkRed text-white shadow-sm transition flex items-center gap-1.5">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+            <span>ปริ้นใบเบิก (หน้า-หลัง)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Document Header Metadata Card -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-bold text-ios-text flex items-center gap-2">
+              <span class="w-6 h-6 rounded-lg bg-gray-100 flex items-center justify-center text-xs font-bold text-gray-700">1</span>
+              ข้อมูลหัวใบเบิก (Header Information)
+            </h2>
+            <span id="editing-mode-badge" class="hidden px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+              กำลังแก้ไขเอกสารเดิม
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <!-- Date (Current Date Locked) -->
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1.5">วันที่เบิก (Date — ล็อกวันที่ปัจจุบัน)</label>
+              <input type="date" id="doc-date" readonly tabindex="-1" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-100 border border-gray-200 text-sm font-semibold text-gray-700 cursor-not-allowed focus:outline-none" />
+            </div>
+
+            <!-- HO / STORE -->
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1.5">HO / STORE</label>
+              <input type="text" id="doc-store" value="10" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-bold text-ios-text focus:bg-white focus:border-ios-blue focus:outline-none transition" />
+            </div>
+
+            <!-- DEPT -->
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1.5">แผนกที่ขอเบิก (DEPT)</label>
+              <div class="relative">
+                <input type="text" id="doc-dept" list="dept-suggestions" value="SOS" placeholder="เช่น SOS, FF, DRY, BK, NF" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-bold uppercase focus:bg-white focus:border-ios-blue focus:outline-none transition" />
+                <datalist id="dept-suggestions">
+                  <option value="SOS">SOS (Store Operations Support)</option>
+                  <option value="FF">FF (Fresh Food / อาหารสด)</option>
+                  <option value="F&V">F&V (ผักและผลไม้)</option>
+                  <option value="BUTCHERY">BUTCHERY (แผนกเนื้อ)</option>
+                  <option value="FISH">FISH (แผนกปลา)</option>
+                  <option value="BK">BK (Bakery / เบเกอรี่)</option>
+                  <option value="DRY">DRY (Dry Food / อาหารแห้ง)</option>
+                  <option value="NF">NF (Non-Food)</option>
+                  <option value="ADMIN">ADMIN (ธุรการสาขา)</option>
+                  <option value="HR">HR (บุคคล)</option>
+                  <option value="ALC">ALC (Inventory / Control)</option>
+                  <option value="HO">HO (สำนักงานใหญ่)</option>
+                </datalist>
+              </div>
+            </div>
+
+            <!-- Default Reason Code for Whole Form -->
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1.5">Reason Code หลัก (ใช้ทั้งใบ)</label>
+              <select id="default-reason-code" onchange="applyDefaultCodeToAllRows()" class="w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-semibold text-ios-text focus:bg-white focus:border-ios-blue focus:outline-none transition">
+                <!-- Populated by JS -->
+              </select>
+            </div>
+          </div>
+
+          <!-- Purpose & Reason Code Helper Banner -->
+          <div class="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+            <div class="lg:col-span-2">
+              <label class="block text-xs font-semibold text-gray-600 mb-1.5">เหตุผลการขอซื้อ/เบิก (Purpose) — ใส่อัตโนมัติตาม Reason Code</label>
+              <input type="text" id="doc-purpose" placeholder="เบิกวัตถุดิบหรือสินค้าเพื่อใช้ในการจัดชิมสินค้า Own Brand" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-medium text-ios-text focus:bg-white focus:border-ios-blue focus:outline-none transition" />
+            </div>
+            <!-- Selected Reason Code Info Box -->
+            <div id="reason-code-info-box" class="bg-blue-50/70 border border-blue-100 rounded-2xl p-3 text-xs">
+              <div class="flex items-center justify-between font-bold text-blue-900">
+                <span id="rc-info-title">Code 210: Tr Own Brand Activities (-)</span>
+                <span id="rc-info-vat" class="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px]">VAT: V</span>
+              </div>
+              <p id="rc-info-desc" class="text-blue-700 mt-1 leading-relaxed">เบิกวัตถุดิบหรือสินค้าเพื่อใช้ในการจัดชิมสินค้า Own Brand</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Line Items Entry Table Card -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-sm font-bold text-ios-text flex items-center gap-2">
+                <span class="w-6 h-6 rounded-lg bg-gray-100 flex items-center justify-center text-xs font-bold text-gray-700">2</span>
+                รายการสินค้าที่ขอเบิก (สูงสุด 25 บรรทัดตามแบบฟอร์ม)
+              </h2>
+              <p class="text-xs text-ios-subtext mt-0.5">พิมพ์ค้นหา → ↑↓ เลือก → Enter เพิ่มรายการ → ใส่จำนวน → Enter กลับไปค้นหาต่อ (กด / ไปที่ช่องค้นหา • Ctrl+S บันทึก) — แก้ไขได้เฉพาะ QTY, UOM (units/KG) และ Reason Code</p>
+            </div>
+
+            <!-- Quick Search Bar to Add Item -->
+            <div class="relative w-full sm:w-96">
+              <div class="relative">
+                <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3.5 top-3"></i>
+                <input type="text" id="quick-item-search" oninput="handleQuickSearch(this.value)" onfocus="handleQuickSearch(this.value)" onkeydown="onQuickSearchKeydown(event)" placeholder="พิมพ์รหัสหรือชื่อสินค้า (หลายคำได้) แล้วกด Enter..." class="w-full pl-10 pr-4 py-2 rounded-2xl bg-gray-100 focus:bg-white border border-transparent focus:border-ios-blue text-sm focus:outline-none transition" autocomplete="off" />
+              </div>
+              <!-- Autocomplete Dropdown -->
+              <div id="quick-search-results" class="hidden absolute right-0 left-0 mt-1.5 bg-white rounded-2xl shadow-ios-lg border border-gray-200 max-h-72 overflow-y-auto z-30 divide-y divide-gray-100">
+              </div>
+            </div>
+          </div>
+
+          <!-- Responsive Table -->
+          <div class="overflow-x-auto border border-gray-200 rounded-2xl">
+            <table class="w-full text-left border-collapse min-w-[780px]">
+              <thead>
+                <tr class="bg-gray-100/90 text-gray-700 text-[11px] font-bold uppercase tracking-wider border-b border-gray-200">
+                  <th class="py-2.5 px-3 w-10 text-center">#</th>
+                  <th class="py-2.5 px-3 w-36">ITEMS (รหัสสินค้า)</th>
+                  <th class="py-2.5 px-3">DESCRIPTION (รายละเอียดสินค้า)</th>
+                  <th class="py-2.5 px-3 w-28 text-right">UNIT PRICE</th>
+                  <th class="py-2.5 px-3 w-24 text-center">QTY</th>
+                  <th class="py-2.5 px-3 w-24 text-center">UOM</th>
+                  <th class="py-2.5 px-3 w-32 text-right">TOTAL AMOUNT</th>
+                  <th class="py-2.5 px-3 w-28 text-center">CODE</th>
+                  <th class="py-2.5 px-2 w-10 text-center"></th>
+                </tr>
+              </thead>
+              <tbody id="requisition-items-tbody" class="divide-y divide-gray-100 text-sm">
+                <!-- Dynamic Rows -->
+              </tbody>
+              <tfoot>
+                <tr class="bg-gray-50 font-bold border-t-2 border-gray-200">
+                  <td colspan="4" class="py-3 px-4">
+                    <button type="button" onclick="addEmptyItemRow()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-ios-blue hover:text-blue-700">
+                      <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                      <span>เพิ่มบรรทัดรายการ (<span id="row-counter-lbl">1</span>/25)</span>
+                    </button>
+                  </td>
+                  <td class="py-3 px-3 text-center text-xs text-gray-600">
+                    รวม <span id="total-qty-display" class="font-bold text-ios-text">0</span>
+                  </td>
+                  <td class="py-3 px-3 text-right text-xs uppercase text-gray-600">TOTAL :</td>
+                  <td class="py-3 px-3 text-right text-base font-extrabold text-makro-red" id="grand-total-display">0.00</td>
+                  <td colspan="2"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <!-- Signatories Section Card (Single Signatory: Requested by Only) -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+          <h2 class="text-sm font-bold text-ios-text flex items-center gap-2 mb-1">
+            <span class="w-6 h-6 rounded-lg bg-gray-100 flex items-center justify-center text-xs font-bold text-gray-700">3</span>
+            ผู้ลงนามในเอกสาร (Signatory)
+          </h2>
+          <p class="text-[11px] text-ios-subtext mb-4">ผู้สอบทานและผู้อนุมัติไม่แสดงในระบบ — ปริ้นเอกสารไปขอลายเซ็นจริง (เหลือเฉพาะผู้ขอเบิก)</p>
+
+          <div class="max-w-md">
+            <label class="block text-xs font-semibold text-gray-600 mb-1.5">ผู้ขอเบิก (Requested by)</label>
+            <input type="text" id="sig-requested" placeholder="ระบุชื่อผู้ขอเบิก..." class="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-medium focus:bg-white focus:border-ios-blue focus:outline-none transition" />
+          </div>
+        </div>
+
+        <!-- Sticky summary / action bar -->
+        <div id="sticky-bar" class="no-print sticky bottom-3 z-20">
+          <div class="glass-nav border border-ios-border shadow-ios-lg rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
+              <div><span class="text-ios-subtext">บรรทัด</span> <b id="sb-rows" class="text-sm text-ios-text">0/25</b></div>
+              <div><span class="text-ios-subtext">จำนวนรวม</span> <b id="sb-qty" class="text-sm text-ios-text">0</b></div>
+              <div><span class="text-ios-subtext">มูลค่ารวม</span> <b id="sb-total" class="text-base text-makro-red">฿0.00</b></div>
+              <button type="button" id="sb-issues" onclick="openIssueModal(validateForm())" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-gray-100 text-gray-500">ยังไม่มีรายการ</button>
+              <span id="draft-status" class="text-[11px] text-ios-subtext"></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="saveRequisition()" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-gray-900 hover:bg-gray-800 text-white">บันทึก</button>
+              <button type="button" onclick="saveAndPrintDuplex()" class="px-5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-makro-red hover:bg-makro-darkRed text-white shadow-sm">ปริ้น (หน้า-หลัง)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 2: TRANSFER CONTROL BOOK (สมุดคุมเบิก & ตั้งค่าเลขรัน)
+           ================================================================= -->
+      <section id="tab-control" class="hidden space-y-5">
+        <div class="admin-banner no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs border bg-gray-50 border-gray-200 text-gray-600">
+          <span class="admin-banner-text"></span>
+          <button type="button" onclick="toggleAdminLock()" class="admin-banner-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-900 text-white hover:bg-gray-800"></button>
+        </div>
+        <!-- Sequence Configuration & Control Book Header -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-bold text-ios-text flex items-center gap-2">
+              <i data-lucide="book-open" class="w-5 h-5 text-makro-red"></i>
+              สมุดคุมเลขที่ใบเบิกสินค้า (Transfer Control Log — Store 10)
+            </h2>
+            <p class="text-xs text-ios-subtext mt-0.5">บันทึกประวัติการออกเลขที่ใบเบิกทั้งหมด ป้องกันการออกเลขซ้ำเมื่อใช้งานพร้อมกันหลายเครื่อง</p>
+          </div>
+
+          <!-- Sequence Counter Adjuster -->
+          <div class="flex flex-wrap items-center gap-3 bg-gray-50 p-3 rounded-2xl border border-gray-200">
+            <div class="text-xs">
+              <span class="text-gray-500 block text-[10px] font-semibold uppercase">เลขรันถัดไป (Next Seq)</span>
+              <div class="flex items-center gap-1.5 mt-0.5">
+                <span class="font-bold text-gray-700" id="seq-prefix-preview">102612</span>
+                <input type="number" id="next-seq-input" min="1" value="21" class="w-16 px-2 py-1 rounded-lg border border-gray-300 text-xs font-bold text-center bg-white" />
+                <button type="button" onclick="updateSequenceCounter()" class="px-2.5 py-1 rounded-lg bg-ios-text text-white text-xs font-semibold hover:bg-gray-800 transition">
+                  ตั้งค่าเลขรัน
+                </button>
+              </div>
+            </div>
+            <div class="h-8 w-[1px] bg-gray-200 hidden sm:block"></div>
+            <button type="button" onclick="exportControlLogCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Export สมุดคุม (.CSV)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Search & Filter Control Book -->
+        <div class="bg-white rounded-3xl p-5 shadow-ios border border-ios-border space-y-4">
+          <div class="flex flex-col sm:flex-row gap-3 justify-between">
+            <div class="relative flex-1 max-w-md">
+              <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3.5 top-3"></i>
+              <input type="text" id="control-search" oninput="renderControlBook()" placeholder="ค้นหาเลขที่ใบเบิก, รายการ, Reason Code, ผู้ขอเบิก..." class="w-full pl-10 pr-4 py-2 rounded-xl bg-gray-100 focus:bg-white border border-transparent focus:border-ios-blue text-sm focus:outline-none" />
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="control-month-filter" onchange="renderControlBook()" class="px-3 py-2 rounded-xl bg-gray-100 text-xs font-semibold text-gray-700 focus:outline-none">
+                <option value="ALL">ทุกเดือน (All Months)</option>
+              </select>
+              <select id="control-status-filter" onchange="renderControlBook()" class="px-3 py-2 rounded-xl bg-gray-100 text-xs font-semibold text-gray-700 focus:outline-none">
+                <option value="ALL">ทุกสถานะ</option>
+                <option value="Adjusted">บันทึกเข้าระบบแล้ว (Adjusted)</option>
+                <option value="Pending">รอดำเนินการ (Pending)</option>
+                <option value="Void">ยกเลิก (Void)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Control Log Table -->
+          <div class="overflow-x-auto border border-gray-200 rounded-2xl">
+            <table class="w-full text-left border-collapse min-w-[900px]">
+              <thead>
+                <tr class="bg-gray-100 text-gray-700 text-[11px] font-bold uppercase tracking-wider border-b border-gray-200">
+                  <th class="py-3 px-3.5">วันที่ (Date)</th>
+                  <th class="py-3 px-3.5">เลขที่ (No)</th>
+                  <th class="py-3 px-3.5">แผนก</th>
+                  <th class="py-3 px-3.5">รายการ / เหตุผลการเบิก</th>
+                  <th class="py-3 px-3.5 text-center">Code</th>
+                  <th class="py-3 px-3.5 text-right">ยอดรวม (บาท)</th>
+                  <th class="py-3 px-3.5">SOS Support</th>
+                  <th class="py-3 px-3.5">ผู้ขอเบิก</th>
+                  <th class="py-3 px-3.5 text-center">สถานะ</th>
+                  <th class="py-3 px-3.5 text-center">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody id="control-book-tbody" class="divide-y divide-gray-100 text-xs">
+                <!-- Populated by JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 3: MONTHLY & REASON CODE DASHBOARD
+           ================================================================= -->
+      <section id="tab-dashboard" class="hidden space-y-5">
+        <!-- Dashboard Header & Filters -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-bold text-ios-text flex items-center gap-2">
+              <i data-lucide="pie-chart" class="w-5 h-5 text-makro-red"></i>
+              Dashboard สรุปยอดการเบิกสินค้าแยกตามเดือนและ Reason Code
+            </h2>
+            <p class="text-xs text-ios-subtext mt-0.5">วิเคราะห์ค่าใช้จ่ายการเบิกใช้ในสาขา จัดชิม Own Brand และกิจกรรมต่างๆ ของ Store 10</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <select id="dash-month-select" onchange="renderDashboard()" class="px-3.5 py-2 rounded-xl bg-gray-100 border border-gray-200 text-xs font-bold text-ios-text focus:outline-none">
+              <option value="ALL">ทุกเดือน (ทั้งหมด)</option>
+            </select>
+            <select id="dash-dept-select" onchange="renderDashboard()" class="px-3.5 py-2 rounded-xl bg-gray-100 border border-gray-200 text-xs font-bold text-ios-text focus:outline-none">
+              <option value="ALL">ทุกแผนก (All Depts)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-white rounded-3xl p-5 shadow-ios border border-ios-border">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-ios-subtext">จำนวนใบเบิกทั้งหมด</span>
+              <span class="w-8 h-8 rounded-xl bg-blue-50 text-ios-blue flex items-center justify-center">
+                <i data-lucide="file-text" class="w-4 h-4"></i>
+              </span>
+            </div>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span id="kpi-doc-count" class="text-2xl font-extrabold text-ios-text">0</span>
+              <span class="text-xs text-ios-subtext">ใบเบิก</span>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 shadow-ios border border-ios-border">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-ios-subtext">มูลค่าการเบิกรวม</span>
+              <span class="w-8 h-8 rounded-xl bg-red-50 text-makro-red flex items-center justify-center">
+                <i data-lucide="banknote" class="w-4 h-4"></i>
+              </span>
+            </div>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span id="kpi-total-amount" class="text-2xl font-extrabold text-makro-red">฿0.00</span>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 shadow-ios border border-ios-border">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-ios-subtext">จำนวนรายการสินค้าที่เบิก</span>
+              <span class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <i data-lucide="package-check" class="w-4 h-4"></i>
+              </span>
+            </div>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span id="kpi-item-qty" class="text-2xl font-extrabold text-ios-text">0</span>
+              <span class="text-xs text-ios-subtext">หน่วย</span>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 shadow-ios border border-ios-border">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-ios-subtext">Code ที่มียอดเบิกสูงสุด</span>
+              <span class="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                <i data-lucide="award" class="w-4 h-4"></i>
+              </span>
+            </div>
+            <div class="mt-3">
+              <span id="kpi-top-code" class="text-lg font-extrabold text-ios-text">-</span>
+              <p id="kpi-top-code-sub" class="text-[11px] text-ios-subtext truncate">ยังไม่มีข้อมูล</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Charts & Breakdown Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- Reason Code Summary Bar Breakdown -->
+          <div class="lg:col-span-2 bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+            <h3 class="text-sm font-bold text-ios-text mb-4">สรุปยอดเบิกแยกตาม Reason Code</h3>
+            <div id="dash-code-bars" class="space-y-3.5">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+
+          <!-- Monthly Summary List -->
+          <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+            <h3 class="text-sm font-bold text-ios-text mb-4">สรุปยอดรายเดือน (Monthly Summary)</h3>
+            <div id="dash-monthly-list" class="space-y-3">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Detailed Summary Table by Reason Code -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+          <h3 class="text-sm font-bold text-ios-text mb-3">ตารางรายละเอียดสรุปตาม Reason Code</h3>
+          <div class="overflow-x-auto border border-gray-200 rounded-2xl">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-gray-100 text-gray-700 text-[11px] font-bold uppercase border-b border-gray-200">
+                  <th class="py-2.5 px-4">Code</th>
+                  <th class="py-2.5 px-4">Reason Description</th>
+                  <th class="py-2.5 px-4">วัตถุประสงค์ในการเบิกใช้</th>
+                  <th class="py-2.5 px-4 text-center">VAT</th>
+                  <th class="py-2.5 px-4 text-center">จำนวนใบเบิก</th>
+                  <th class="py-2.5 px-4 text-right">ยอดรวม (บาท)</th>
+                  <th class="py-2.5 px-4 text-right">สัดส่วน %</th>
+                </tr>
+              </thead>
+              <tbody id="dash-code-tbody" class="divide-y divide-gray-100 text-xs">
+                <!-- Populated by JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 4: SMART ITEMLIST IMPORTER & SELLING PRICE MANAGER
+           ================================================================= -->
+      <section id="tab-items" class="hidden space-y-5">
+        <div class="admin-banner no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs border bg-gray-50 border-gray-200 text-gray-600">
+          <span class="admin-banner-text"></span>
+          <button type="button" onclick="toggleAdminLock()" class="admin-banner-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-900 text-white hover:bg-gray-800"></button>
+        </div>
+        <!-- Smart Excel Importer Card -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold mb-1.5">
+                <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+                FAST DEPT FILTER: เฉพาะ Dept 1-10 และ 33-46
+              </div>
+              <h2 class="text-lg font-bold text-ios-text">นำเข้าไฟล์ ItemList.xlsx & อัพเดทราคา Selling Price</h2>
+              <p class="text-xs text-ios-subtext mt-0.5">
+                ระบบจะอ่านไฟล์ Excel ของ Makro อัตโนมัติ กรองเฉพาะ <b class="text-ios-text">Dept No. 1-10</b> และ <b class="text-ios-text">33-46</b> และดึงเฉพาะคอลัมน์ที่จำเป็น (Dept, Item No, Description, Selling Price, Pack Size) เพื่อความเร็วสูงสุด
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+              <button type="button" onclick="requireAdmin(() => document.getElementById('excel-file-input').click())" class="cursor-pointer px-5 py-3 rounded-2xl bg-makro-red hover:bg-makro-darkRed text-white text-xs sm:text-sm font-bold shadow-sm transition flex items-center gap-2">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                <span>อัพโหลด ItemList (.xlsx / .csv)</span>
+              </button>
+              <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" onchange="handleExcelImport(event)" class="hidden" />
+            </div>
+          </div>
+
+          <!-- Import Progress / Summary Banner -->
+          <div id="import-status-banner" class="mt-4 p-3.5 rounded-2xl bg-gray-50 border border-gray-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+              <span>ฐานข้อมูลสินค้าปัจจุบัน: <strong id="item-db-count" class="text-ios-text">0</strong> รายการ (เฉพาะ Dept 1-10, 33-46)</span>
+            </div>
+            <div class="text-ios-subtext" id="last-import-time">
+              อัพเดทล่าสุด: ข้อมูลเริ่มต้น Store 10
+            </div>
+          </div>
+        </div>
+
+        <!-- Add / Quick Edit Single Item & Price Search -->
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-ios border border-ios-border space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 flex-1">
+              <div class="relative flex-1 max-w-md">
+                <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3.5 top-3"></i>
+                <input type="text" id="item-manager-search" oninput="renderItemManagerTable()" placeholder="ค้นหา Item No, ชื่อสินค้า หรือ Dept..." class="w-full pl-10 pr-4 py-2 rounded-xl bg-gray-100 focus:bg-white border border-transparent focus:border-ios-blue text-sm focus:outline-none" />
+              </div>
+              <select id="item-dept-filter" onchange="renderItemManagerTable()" class="px-3 py-2 rounded-xl bg-gray-100 text-xs font-semibold text-gray-700 focus:outline-none">
+                <option value="ALL">ทุก Dept (1-10, 33-46)</option>
+                <option value="1-10">กลุ่ม Dept 1 - 10</option>
+                <option value="33-46">กลุ่ม Dept 33 - 46</option>
+              </select>
+            </div>
+
+            <button type="button" onclick="toggleAddNewItemModal()" class="px-4 py-2 rounded-xl bg-ios-blue hover:bg-blue-600 text-white text-xs font-semibold transition flex items-center gap-1.5 self-start">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>เพิ่มสินค้าใหม่รายตัว</span>
+            </button>
+          </div>
+
+          <!-- Inline Add Item Drawer -->
+          <div id="add-item-drawer" class="hidden p-4 rounded-2xl bg-blue-50/60 border border-blue-100 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">Dept No. (1-10, 33-46)</label>
+              <input type="number" id="new-item-dept" placeholder="เช่น 10" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">Item No.</label>
+              <input type="text" id="new-item-no" placeholder="เช่น 145892" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">Description (รายละเอียดสินค้า)</label>
+              <input type="text" id="new-item-desc" placeholder="ชื่อสินค้าและขนาดบรรจุ..." class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">Selling Price (บาท)</label>
+              <input type="number" step="0.01" id="new-item-price" placeholder="0.00" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-right" />
+            </div>
+            <div class="flex gap-2">
+              <button type="button" onclick="saveManualNewItem()" class="flex-1 py-2 px-3 rounded-xl bg-ios-blue text-white text-xs font-bold hover:bg-blue-600">บันทึก</button>
+              <button type="button" onclick="toggleAddNewItemModal()" class="py-2 px-2.5 rounded-xl bg-white text-gray-600 text-xs font-semibold border border-gray-200">ปิด</button>
+            </div>
+          </div>
+
+          <!-- Item Table -->
+          <div class="overflow-x-auto border border-gray-200 rounded-2xl max-h-[520px] overflow-y-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="sticky top-0 bg-gray-100 z-10">
+                <tr class="text-gray-700 text-[11px] font-bold uppercase border-b border-gray-200">
+                  <th class="py-2.5 px-4 w-20 text-center">Dept No.</th>
+                  <th class="py-2.5 px-4 w-32">Item No</th>
+                  <th class="py-2.5 px-4">Description</th>
+                  <th class="py-2.5 px-4 w-28 text-center">Pack / UOM</th>
+                  <th class="py-2.5 px-4 w-36 text-right">Selling Price (แก้ไขได้)</th>
+                  <th class="py-2.5 px-4 w-20 text-center">ลบ</th>
+                </tr>
+              </thead>
+              <tbody id="item-manager-tbody" class="divide-y divide-gray-100 text-xs">
+                <!-- Populated by JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- =====================================================================
+       3. DUPLEX A4 PRINT CONTAINER (FRONT = FORM, BACK = REASON CODES)
+       ===================================================================== -->
+  <div id="print-container">
+    <!-- PAGE 1: FRONT — MAKRO TRANSFER / PURCHASE REQUISITION FORM -->
+    <div class="print-page">
+      <div class="print-form-body">
+        <!-- Top Header Row -->
+        <div class="flex items-start justify-between mb-1">
+          <div class="w-1/3"></div>
+          <div class="w-1/3 text-center">
+            <div class="text-[34px] font-extrabold leading-none text-[#E31837]" style="letter-spacing: -1.5px;">makro</div>
+            <div class="text-[10px] font-bold tracking-wide text-black mt-0.5">TRANSFER / PURCHASE REQUISITION</div>
+          </div>
+          <div class="w-1/3 flex justify-end">
+            <table class="text-[11px] font-bold text-black w-52">
+              <tr>
+                <td class="py-0.5 pr-2 text-left">เลขที่</td>
+                <td class="py-0.5 border-b border-black text-center font-extrabold text-[13px]" id="print-doc-no">10261221</td>
+              </tr>
+              <tr>
+                <td class="py-0.5 pr-2 text-left">HO/STORE</td>
+                <td class="py-0.5 border-b border-black text-center font-bold" id="print-store">10</td>
+              </tr>
+              <tr>
+                <td class="py-0.5 pr-2 text-left">DEPT</td>
+                <td class="py-0.5 border-b border-black text-center font-bold" id="print-dept">SOS</td>
+              </tr>
+            </table>
+          </div>
+        </div>
+
+        <!-- Purpose Line -->
+        <div class="mb-2 mt-1 flex items-baseline gap-2 text-[11px]">
+          <span class="font-bold whitespace-nowrap">เหตุผลการขอซื้อ/เบิก (Purpose) :</span>
+          <span class="flex-1 border-b border-dotted border-black pb-0.5 font-semibold" id="print-purpose"></span>
+        </div>
+
+        <!-- 25-Row Requisition Table -->
+        <div class="print-table-wrap">
+        <table class="makro-form-table">
+          <thead>
+            <tr>
+              <th style="width: 11%;">ITEMS</th>
+              <th style="width: 41%;">DESCRIPTION</th>
+              <th style="width: 11%;">UNIT PRICE</th>
+              <th style="width: 8%;">QTY</th>
+              <th style="width: 8%;">UOM</th>
+              <th style="width: 13%;">TOTAL AMOUNT</th>
+              <th style="width: 8%;">CODE</th>
+            </tr>
+          </thead>
+          <tbody id="print-items-tbody">
+            <!-- Exactly 25 rows injected via JS -->
+          </tbody>
+          <tfoot>
+            <tr class="makro-total-row">
+              <td colspan="5" style="text-align: center; font-size: 11px;">TOTAL</td>
+              <td style="text-align: right; padding-right: 5px; font-size: 11px;" id="print-grand-total"></td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+        </div>
+      </div>
+
+      <!-- Bottom Signature Block (Exact 3-column layout matching Makro form) -->
+      <div class="print-sign-block mt-3 text-[10.5px] text-black leading-snug">
+        <div class="grid grid-cols-3 gap-4">
+          <!-- Col 1 -->
+          <div>
+            <div>ผู้ขอเบิก</div>
+            <div>Requested by..................................................</div>
+            <div class="font-semibold h-3.5" id="print-sig-req"></div>
+            <div>วันที่</div>
+            <div>Date..............................................................</div>
+            <div class="font-semibold h-3.5" id="print-date-1"></div>
+
+            <div class="mt-2">บันทึกเข้าระบบโดย Admin</div>
+            <div>Adjust by........................................................</div>
+            <div class="font-semibold h-3.5" id="print-sig-adj"></div>
+            <div>วันที่</div>
+            <div>Date..................................................</div>
+          </div>
+
+          <!-- Col 2 -->
+          <div>
+            <div class="text-[9px] leading-tight">ผจก.แผนกธุรการ(สนญ.)แผนกที่ขอเบิกและแผนกเจ้าของสินค้า(สาขา)</div>
+            <div class="text-[8.5px]">Procurement Mgr.(HO)Relevant /Section Mgr (Store)</div>
+            <div>สอบทานโดย</div>
+            <div>Reviewed by...................................................</div>
+            <div class="font-semibold h-3.5" id="print-sig-rev"></div>
+            <div>วันที่</div>
+            <div>Date.......................................................</div>
+
+            <div class="mt-2">ชื่อผู้รับสินค้า</div>
+            <div>Received By....................................................</div>
+            <div class="font-semibold h-3.5" id="print-sig-rec"></div>
+            <div>วันที่</div>
+            <div>Date.......................................................</div>
+          </div>
+
+          <!-- Col 3 -->
+          <div>
+            <div class="font-bold">ผู้อนุมัติ</div>
+            <div class="mt-1">Approved by..................................................</div>
+            <div class="h-3.5"></div>
+            <div class="mt-2 font-bold">วันที่</div>
+            <div class="mt-0.5">Date..............................................................</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 2: BACK — REASON CODE REFERENCE SHEET (Transfer Store / HO / WH) -->
+    <div class="print-page">
+      <div class="print-ref-grid">
+        <!-- LEFT COLUMN: Transfer Store -->
+        <div class="print-ref-col">
+          <div class="text-[13px] font-extrabold text-black">Transfer Store</div>
+          <div class="print-ref-wrap" id="print-ref-store-wrap">
+            <table class="ref-table">
+              <thead>
+                <tr>
+                  <th style="width: 44%;">Reason Description</th>
+                  <th style="width: 7%; text-align:center;">VAT</th>
+                  <th style="width: 49%;">วัตถุประสงค์ในการเบิกใช้</th>
+                </tr>
+              </thead>
+              <tbody id="print-ref-store-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: Transfer HO & Transfer WH + note -->
+        <div class="print-ref-col">
+          <div class="text-[13px] font-extrabold text-black">Transfer HO</div>
+          <div class="print-ref-wrap" id="print-ref-ho-wrap">
+            <table class="ref-table">
+              <thead>
+                <tr>
+                  <th style="width: 44%;">Reason Description</th>
+                  <th style="width: 7%; text-align:center;">VAT</th>
+                  <th style="width: 49%;">วัตถุประสงค์ในการเบิกใช้</th>
+                </tr>
+              </thead>
+              <tbody id="print-ref-ho-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="text-[13px] font-extrabold text-black">Transfer WH</div>
+          <div class="print-ref-wrap" id="print-ref-wh-wrap">
+            <table class="ref-table">
+              <thead>
+                <tr>
+                  <th style="width: 44%;">Reason Description</th>
+                  <th style="width: 7%; text-align:center;">VAT</th>
+                  <th style="width: 49%;">วัตถุประสงค์ในการเบิกใช้</th>
+                </tr>
+              </thead>
+              <tbody id="print-ref-wh-tbody"></tbody>
+            </table>
+          </div>
+
+          <!-- Memo Update Note Box on Back Sheet -->
+          <div class="p-2 border border-black text-[8.5px] leading-snug bg-gray-50" style="flex: 0 0 auto;">
+            <div class="font-bold">หมายเหตุเพิ่มเติม (Master Mapping Reason Code — Store 10):</div>
+            <div>• <b>256</b> : เบิกสินค้าจัดชิมฟรี (มี Other Income สนับสนุนเต็มจำนวน - มัทมน ส่วนกลาง)</div>
+            <div>• <b>257</b> : เบิกสินค้าจัดชิมฟรี (ไม่มี Other Income แต่ได้รับสินค้าแถมจาก Supplier)</div>
+            <div>• <b>258</b> : เบิกสินค้าจัดชิมฟรี (ไม่มีส่วนสนับสนุน ถือเป็นค่าใช้จ่ายของสโตร์ / จัดชิมแผนกผัก)</div>
+            <div>• <b>210</b> : เบิกวัตถุดิบหรือสินค้าเพื่อใช้ในการจัดชิมสินค้า Own Brand</div>
+            <div>• <b>238</b> : ปรับปรุงรายการที่เบิกผิด / กระเช้าเยี่ยมไข้พนักงานงบ 500</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       4. APPLICATION LOGIC (TypeScript-Structured Modular JS)
+       ===================================================================== -->
+  <script>
+    /**
+     * =========================================================================
+     * MASTER REASON CODES (Transfer Store, Transfer HO, Transfer WH)
+     * =========================================================================
+     */
+    const REASON_CODES = [
+      // Transfer Store (201 - 243 + Special Store Codes 254 - 258)
+      { code: '201', group: 'STORE', desc: '201 : Tr Stationery (-)', vat: 'V', purpose: 'เบิกวัสดุ อุปกรณ์เครื่องเขียน' },
+      { code: '202', group: 'STORE', desc: '202 : Tr Store Supplies (-)', vat: 'V', purpose: 'เบิกวัสดุสิ้นเปลืองสโตร์' },
+      { code: '203', group: 'STORE', desc: '203 : Tr Donation (-)', vat: 'V', purpose: 'เบิกเพื่อบริจาคที่ไม่สามารถใช้สิทธิ์ทางภาษีได้' },
+      { code: '204', group: 'STORE', desc: '204 : Tr Donation - No Vat (-)', vat: 'NV', purpose: 'เบิกเพื่อบริจาคที่สามารถใช้สิทธิ์ทางภาษีได้ เช่น น้ำดื่มบริจาคให้มูลนิธิสาธารณประโยชน์' },
+      { code: '205', group: 'STORE', desc: '205 : Tr Entertainment (-)', vat: 'V', purpose: 'เบิกเพื่อรับรองบุคคลภายนอก' },
+      { code: '206', group: 'STORE', desc: '206 : Tr Bakery Production (-)', vat: 'NV', purpose: 'เบิกวัตถุดิบเพื่อนำมาผลิตเบเกอรี่' },
+      { code: '207', group: 'STORE', desc: '207 : Tr PKG. - F&V (-)', vat: 'V', purpose: 'เบิก packing แผนกผัก ผลไม้' },
+      { code: '208', group: 'STORE', desc: '208 : Tr PKG. - Butchery (-)', vat: 'V', purpose: 'เบิก packing แผนกหมู เนื้อ' },
+      { code: '209', group: 'STORE', desc: '209 : Tr PKG. - Fish (-)', vat: 'V', purpose: 'เบิก packing แผนกปลา' },
+      { code: '210', group: 'STORE', desc: '210 : Tr Own Brand Activities (-)', vat: 'V', purpose: 'เบิกวัตถุดิบหรือสินค้าเพื่อใช้ในการจัดชิมสินค้า Own Brand' },
+      { code: '211', group: 'STORE', desc: '211 : Tr Own Brand Premium (-)', vat: 'NV', purpose: 'เบิกสินค้า Own Brand เพื่อแจกแถมให้ลูกค้า' },
+      { code: '212', group: 'STORE', desc: '212 : Tr HoReCa at H/O (-)', vat: 'NV', purpose: 'เบิกเพื่อใช้ในการจัดงาน HoReCa - HO' },
+      { code: '213', group: 'STORE', desc: '213 : Tr Shohuay at H/O (-)', vat: 'V', purpose: 'เบิกเพื่อใช้ในการจัดงาน Shohuay - HO' },
+      { code: '214', group: 'STORE', desc: '214 : Tr HoReCa Or Shohuay day at store (-)', vat: 'V', purpose: 'เบิกเพื่อใช้ในการจัดงาน HoReCa & Shohuay ที่สาขา' },
+      { code: '215', group: 'STORE', desc: '215 : Tr Staff Meeting (-)', vat: 'V', purpose: 'เบิกเพื่อใช้ในการจัดการประชุมพนักงาน, Staff Party' },
+      { code: '216', group: 'STORE', desc: '216 : Tr Training Cost-F&B B/K & N/F (-)', vat: 'NV', purpose: 'เบิกเพื่อใช้ในการจัดการอบรมของแผนกเบเกอรี่ non food' },
+      { code: '217', group: 'STORE', desc: '217 : Tr Training Cost-F&B Oth Dept. (-)', vat: 'V', purpose: 'เบิกเพื่อใช้ในการจัดการอบรมแผนกอื่นๆ' },
+      { code: '218', group: 'STORE', desc: '218 : Tr Repairing (-)', vat: 'V', purpose: 'เบิกเพื่อใช้ในการซ่อมแซมอุปกรณ์' },
+      { code: '219', group: 'STORE', desc: '219 : Tr House Spirit (-)', vat: 'V', purpose: 'เบิกของไหว้พระพรหม' },
+      { code: '220', group: 'STORE', desc: '220 : Tr Plant Equipment for B/K & N/F (-)', vat: 'NV', purpose: 'เบิกอุปกรณ์ที่เป็นสินทรัพย์ของแผนกเบเกอรี่ non food' },
+      { code: '221', group: 'STORE', desc: '221 : Tr Plant Equipment for Oth Dept. (-)', vat: 'V', purpose: 'เบิกอุปกรณ์ที่เป็นสินทรัพย์แผนกอื่นๆ' },
+      { code: '222', group: 'STORE', desc: '222 : Tr Furniture for B/K & N/F (-)', vat: 'NV', purpose: 'เบิกเครื่องตกแต่งที่เป็นสินทรัพย์ของเบเกอรี่ non food' },
+      { code: '223', group: 'STORE', desc: '223 : Tr Furniture for Oth Dept. (-)', vat: 'V', purpose: 'เบิกเครื่องตกแต่งที่เป็นสินทรัพย์แผนกอื่นๆ' },
+      { code: '224', group: 'STORE', desc: '224 : Tr Office Equipment (-)', vat: 'V', purpose: 'เบิกเครื่องใช้สำนักงานที่เป็นสินทรัพย์แผนกอื่นๆ' },
+      { code: '225', group: 'STORE', desc: '225 : Tr Computer (-)', vat: 'V', purpose: 'เบิกอุปกรณ์คอมพิวเตอร์' },
+      { code: '226', group: 'STORE', desc: '226 : Tr Protective Clothing for N/F & B/K (-)', vat: 'NV', purpose: 'เบิก Uniform แผนกเบเกอรี่ non food' },
+      { code: '227', group: 'STORE', desc: '227 : Tr Protective Clothing - F&V (-)', vat: 'V', purpose: 'เบิก Uniform แผนกผัก ผลไม้' },
+      { code: '228', group: 'STORE', desc: '228 : Tr Protective Clothing - Butchery (-)', vat: 'V', purpose: 'เบิก Uniform แผนกเนื้อ' },
+      { code: '229', group: 'STORE', desc: '229 : Tr Protective Clothing - Fish (-)', vat: 'V', purpose: 'เบิก Uniform แผนกปลา' },
+      { code: '230', group: 'STORE', desc: '230 : Tr Protective Clothing for Oth Dept. (-)', vat: 'V', purpose: 'เบิก Uniform แผนกอื่นๆ' },
+      { code: '231', group: 'STORE', desc: '231 : Tr Kitchen Production (-)', vat: 'NV', purpose: 'เบิกวัตถุดิบเพื่อนำมาผลิตแผนก kitchen (ไก่ย่าง, ไอศกรีม)' },
+      { code: '232', group: 'STORE', desc: '232 : Tr Store Supplies for B/K (-)', vat: 'NV', purpose: 'เบิกวัสดุสิ้นเปลืองแผนกเบเกอรี่' },
+      { code: '233', group: 'STORE', desc: '233 : Tr Store Decoration (-)', vat: 'V', purpose: 'เบิกของตกแต่ง / นำสินค้าให้ลูกค้า Test' },
+      { code: '234', group: 'STORE', desc: '234 : Tr Repair installation (-)', vat: 'V', purpose: 'เบิกอุปกรณ์สำหรับซ่อมแซม' },
+      { code: '235', group: 'STORE', desc: '235 : Tr Drug (-)', vat: 'V', purpose: 'เบิกยา' },
+      { code: '236', group: 'STORE', desc: '236 : Tr Pre Ops (-)', vat: 'V', purpose: 'เบิกวัสดุและอุปกรณ์ต่างๆ สำหรับสาขาที่ยังไม่เปิด' },
+      { code: '237', group: 'STORE', desc: '237 : Tr Oth for N/F & B/K Dept. (-)', vat: 'NV', purpose: 'เบิกใช้ภายในอื่นๆ แผนกเบเกอรี่ non food' },
+      { code: '238', group: 'STORE', desc: '238 : Tr Oth for Oth Dept. (-)', vat: 'V', purpose: 'เบิกใช้ภายในอื่นๆ / กระเช้าเยี่ยมไข้พนักงาน' },
+      { code: '239', group: 'STORE', desc: '239 : Tr Error Correction VAT (+)', vat: 'V', purpose: 'ปรับปรุงรายการที่เบิกผิด' },
+      { code: '240', group: 'STORE', desc: '240 : Tr Error Correction No VAT (+)', vat: 'NV', purpose: 'ปรับปรุงรายการที่เบิกผิด' },
+      { code: '241', group: 'STORE', desc: '241 : Tr Office Equipment for N/F & B/K (-)', vat: 'NV', purpose: 'เบิกอุปกรณ์เครื่องใช้สำนักงานที่เป็นสินทรัพย์ของแผนกเบเกอรี่ non food' },
+      { code: '242', group: 'STORE', desc: '242 : Tr Coffee Shop Production (-)', vat: 'NV', purpose: 'เบิกวัตถุดิบเพื่อนำมาผลิต coffee shop' },
+      { code: '243', group: 'STORE', desc: '243 : Tr Grand Opening & Anniversary (-)', vat: 'V', purpose: 'เบิกเพื่อจัดงาน Anniversary' },
+      { code: '254', group: 'STORE', desc: '254 : Tr Community Coffee Raw Mat (-)', vat: 'NV', purpose: 'เบิกวัตถุดิบตู้กาแฟชุมชน' },
+      { code: '255', group: 'STORE', desc: '255 : Tr Food Court & Restaurant (-)', vat: 'V', purpose: 'ค่าใช้จ่ายในศูนย์อาหาร ภัตตาคาร' },
+      { code: '256', group: 'STORE', desc: '256 : Tr Free Sampling (Other Income) (-)', vat: 'V', purpose: 'เบิกสินค้าจัดชิมฟรี (มี Other Income สนับสนุนเต็มจำนวน - ส่วนกลาง)' },
+      { code: '257', group: 'STORE', desc: '257 : Tr Free Sampling (Supplier FOC) (-)', vat: 'V', purpose: 'เบิกสินค้าจัดชิมฟรี (ไม่มี Other Income แต่ได้รับสินค้าแถมจาก Supplier)' },
+      { code: '258', group: 'STORE', desc: '258 : Tr Free Sampling (Store Expense) (-)', vat: 'V', purpose: 'เบิกสินค้าจัดชิมฟรี (ค่าใช้จ่ายของสโตร์ / จัดชิมแผนกผัก)' },
+
+      // Transfer HO (301 - 399)
+      { code: '301', group: 'HO', desc: '301 : HO Tr Training Cost-Other- B/K & N/F (-)', vat: 'NV', purpose: 'สำนักงานใหญ่เบิกเพื่อใช้ในการจัดการอบรมแผนกเบเกอรี่ non food' },
+      { code: '302', group: 'HO', desc: '302 : HO Tr HO Training Cost-Other- Oth Dept. (-)', vat: 'V', purpose: 'สำนักงานใหญ่เบิกเพื่อใช้ในการจัดการอบรมแผนกอื่นๆ' },
+      { code: '303', group: 'HO', desc: '303 : HO Tr Stationery-HO (-)', vat: 'V', purpose: 'สนญ. เบิกวัสดุ อุปกรณ์เครื่องเขียน' },
+      { code: '304', group: 'HO', desc: '304 : HO Tr Office supplies-HO (-)', vat: 'V', purpose: 'สนญ. เบิกวัสดุสิ้นเปลือง' },
+      { code: '305', group: 'HO', desc: '305 : HO Tr Donation for Ho (-)', vat: 'V', purpose: 'สนญ. เบิกเพื่อบริจาคที่ไม่สามารถใช้สิทธิ์ทางภาษีได้' },
+      { code: '306', group: 'HO', desc: '306 : HO Tr Donation - No Vat for Ho (-)', vat: 'NV', purpose: 'สนญ. เบิกเพื่อบริจาคที่สามารถใช้สิทธิ์ทางภาษีได้ เช่น น้ำดื่มบริจาคให้มูลนิธิสาธารณประโยชน์' },
+      { code: '307', group: 'HO', desc: '307 : HO Tr Entertainment for Ho (-)', vat: 'V', purpose: 'สนญ. เบิกเพื่อรับรองบุคคลภายนอก' },
+      { code: '308', group: 'HO', desc: '308 : HO Tr Furniture for HO (-)', vat: 'V', purpose: 'สนญ. เบิกเครื่องตกแต่งที่เป็นสินทรัพย์' },
+      { code: '309', group: 'HO', desc: '309 : HO Tr Office Equipment for Ho (-)', vat: 'V', purpose: 'สนญ. เบิกเครื่องใช้สำนักงานที่เป็นสินทรัพย์' },
+      { code: '310', group: 'HO', desc: '310 : HO Tr Computer for Ho (-)', vat: 'V', purpose: 'สนญ. เบิกคอมพิวเตอร์' },
+      { code: '311', group: 'HO', desc: '311 : HO Tr Plant Equipment for HO (-)', vat: 'V', purpose: 'สนญ.เบิกอุปกรณ์ในสโตร์ ที่เป็นทรัพย์สิน' },
+      { code: '312', group: 'HO', desc: '312 : HO Tr MCC supplies-HO (-)', vat: 'V', purpose: 'สนญ.เบิกเพื่อใช้ใน MCC' },
+      { code: '313', group: 'HO', desc: '313 : HO Tr House Spirit (-)', vat: 'V', purpose: 'สนญ. เบิกของไหว้พระพรหม' },
+      { code: '314', group: 'HO', desc: '314 : HO Tr Staff Meeting (-)', vat: 'V', purpose: 'สนญ. เบิกเพื่อใช้ในการจัดการประชุมพนักงาน, Staff Party' },
+      { code: '315', group: 'HO', desc: '315 : HO Tr Drug (-)', vat: 'V', purpose: 'สนญ. เบิกยา' },
+      { code: '316', group: 'HO', desc: '316 : HO Tr IBD Projects (-)', vat: 'V', purpose: 'สนญ. เบิกสินค้าเพื่อใช้สำหรับ IBD Projects' },
+      { code: '317', group: 'HO', desc: '317 : HO Tr Food Service Projects (-)', vat: 'V', purpose: 'สนญ. เบิกสินค้าเพื่อใช้สำหรับ Food Service Projects' },
+      { code: '318', group: 'HO', desc: '318 : HO Tr Food Service BD - Customer Work Shop (-)', vat: 'V', purpose: 'สนญ. เบิกสินค้าเพื่อใช้สำหรับ Food Service Projects - Work shop' },
+      { code: '319', group: 'HO', desc: '319 : HO Tr U Projects (-)', vat: 'V', purpose: 'สนญ. เบิกสินค้าเพื่อใช้สำหรับ University Projects' },
+      { code: '320', group: 'HO', desc: '320 : HO Tr PR & CSR (-)', vat: 'V', purpose: 'สนญ. เบิกเพื่อโครงการ PR & CSR' },
+      { code: '321', group: 'HO', desc: '321 : HO Tr promotion Oth Dept. (-)', vat: 'V', purpose: 'สนญ. เบิกสินค้าเพื่อใช้สำหรับการจัดโปรโมชั่นอื่นๆ' },
+      { code: '399', group: 'HO', desc: '399 : HO Tr Oths for Oth Dept for HO. (-)', vat: 'V', purpose: 'สนญ. เบิกใช้ภายในอื่นๆ' },
+
+      // Transfer WH (401 - 406)
+      { code: '401', group: 'WH', desc: '401 : WH901 Tr Stationery (-)', vat: 'V', purpose: 'WH901 เบิกวัสดุ อุปกรณ์เครื่องเขียน' },
+      { code: '402', group: 'WH', desc: '402 : WH903 Tr Stationery (-)', vat: 'V', purpose: 'WH903 เบิกวัสดุ อุปกรณ์เครื่องเขียน' },
+      { code: '403', group: 'WH', desc: '403 : WH901 Tr Store Supplies (-)', vat: 'V', purpose: 'WH901 เบิกวัสดุสิ้นเปลืองสโตร์' },
+      { code: '404', group: 'WH', desc: '404 : WH903 Tr Store Supplies (-)', vat: 'V', purpose: 'WH903 เบิกวัสดุสิ้นเปลืองสโตร์' },
+      { code: '405', group: 'WH', desc: '405 : WH901 Tr Staff Meeting (-)', vat: 'V', purpose: 'WH901 เบิกเพื่อใช้ในการจัดการประชุมพนักงาน, Staff Party' },
+      { code: '406', group: 'WH', desc: '406 : WH903 Tr Staff Meeting (-)', vat: 'V', purpose: 'WH903 เบิกเพื่อใช้ในการจัดการประชุมพนักงาน, Staff Party' }
+    ];
+
+    /**
+     * =========================================================================
+     * DEFAULT SAMPLE ITEMLIST (DEPT 1-10 & 33-46) — UOM strictly units / KG
+     * =========================================================================
+     */
+    const DEFAULT_ITEMS = [
+      { dept: 1, itemNo: '101425', desc: 'ARO น้ำมันปาล์ม 1 ลิตร X 12 ขวด', uom: 'units', price: 540.00 },
+      { dept: 2, itemNo: '112308', desc: 'ARO ข้าวหอมมะลิ 100% 5 กก.', uom: 'units', price: 185.00 },
+      { dept: 3, itemNo: '124510', desc: 'ARO กาแฟปรุงสำเร็จ 3IN1 27 ซอง', uom: 'units', price: 89.00 },
+      { dept: 4, itemNo: '135890', desc: 'ARO น้ำดื่ม 600 มล. แพ็ค 12 ขวด', uom: 'units', price: 42.00 },
+      { dept: 5, itemNo: '148920', desc: 'ARO ขนมปังแซนด์วิชตัดขอบ 480 กรัม', uom: 'units', price: 38.00 },
+      { dept: 6, itemNo: '156712', desc: 'ARO กระดาษทิชชู่ป๊อปอัพ แพ็ค 6 ห่อ', uom: 'units', price: 65.00 },
+      { dept: 7, itemNo: '169034', desc: 'ARO ถุงขยะดำ 30X40 นิ้ว 1 กก.', uom: 'units', price: 59.00 },
+      { dept: 8, itemNo: '174511', desc: 'ARO ถุงมือยางอเนกประสงค์ 100 ชิ้น', uom: 'units', price: 115.00 },
+      { dept: 9, itemNo: '182300', desc: 'กระดาษถ่ายเอกสาร A4 80 แกรม 500 แผ่น', uom: 'units', price: 112.00 },
+      { dept: 10, itemNo: '190445', desc: 'ARO กระดาษความร้อน 80X80 มม. (แพ็ค 10 ม้วน)', uom: 'units', price: 245.00 },
+      { dept: 33, itemNo: '330112', desc: 'อกไก่สดแช่เย็น อนามัย แพ็ค 2 กก.', uom: 'KG', price: 158.00 },
+      { dept: 34, itemNo: '340225', desc: 'หมูบดอนามัย แพ็ค 1 กก.', uom: 'KG', price: 135.00 },
+      { dept: 35, itemNo: '350410', desc: 'เนื้อปลาแพนกาเซียสดอร์รี่แช่แข็ง 1 กก.', uom: 'KG', price: 109.00 },
+      { dept: 36, itemNo: '360518', desc: 'ผักกาดขาวปลี คัดพิเศษ กก.', uom: 'KG', price: 32.00 },
+      { dept: 38, itemNo: '380712', desc: 'แอปเปิ้ลฟูจิ แพ็ค 6 ลูก', uom: 'units', price: 85.00 },
+      { dept: 40, itemNo: '400195', desc: 'แป้งสาลีอเนกประสงค์ 1 กก.', uom: 'units', price: 36.00 },
+      { dept: 41, itemNo: '410330', desc: 'เนยสดชนิดเค็ม ARO 227 กรัม', uom: 'units', price: 79.00 },
+      { dept: 42, itemNo: '420884', desc: 'ไอศกรีมวานิลลา 6 ลิตร (สำหรับจัดชิม/ครัว)', uom: 'units', price: 320.00 },
+      { dept: 44, itemNo: '440120', desc: 'ARO ช้อนชิมพลาสติกใส แพ็ค 100 ชิ้น', uom: 'units', price: 25.00 },
+      { dept: 45, itemNo: '450670', desc: 'ARO ถ้วยชิมกระดาษ 2 ออนซ์ แพ็ค 50 ใบ', uom: 'units', price: 35.00 },
+      { dept: 46, itemNo: '460910', desc: 'หมวกตัวหนอนคลุมผม แพ็ค 100 ชิ้น', uom: 'units', price: 69.00 }
+    ];
+
+    /**
+     * =========================================================================
+     * SAMPLE CONTROL LOG HISTORY (Matching Handwritten Control Book Store 10)
+     * =========================================================================
+     */
+    const DEFAULT_REQUISITIONS = [
+      {
+        docNo: '10261215',
+        date: '2026-12-03',
+        store: '10',
+        dept: 'SOS',
+        purpose: '202 : Tr Store Supplies (-) — เบิกวัสดุสิ้นเปลืองสโตร์ (ถุงขยะ)',
+        defaultCode: '202',
+        items: [
+          { itemNo: '169034', desc: 'ARO ถุงขยะดำ 30X40 นิ้ว 1 กก.', price: 59.00, qty: 10, uom: 'units', total: 590.00, code: '202' }
+        ],
+        totalAmount: 590.00,
+        requestedBy: 'น้ำฝน',
+        sosSupportBy: 'SOS Support',
+        status: 'Adjusted',
+        createdAt: '2026-12-03T09:15:00'
+      },
+      {
+        docNo: '10261216',
+        date: '2026-12-03',
+        store: '10',
+        dept: 'SOS',
+        purpose: '202 : Tr Store Supplies (-) — เบิกวัสดุสิ้นเปลืองสโตร์ (กระดาษความร้อน Store)',
+        defaultCode: '202',
+        items: [
+          { itemNo: '190445', desc: 'ARO กระดาษความร้อน 80X80 มม. (แพ็ค 10 ม้วน)', price: 245.00, qty: 4, uom: 'units', total: 980.00, code: '202' }
+        ],
+        totalAmount: 980.00,
+        requestedBy: 'ศศิธร',
+        sosSupportBy: 'SOS Support',
+        status: 'Adjusted',
+        createdAt: '2026-12-03T10:20:00'
+      },
+      {
+        docNo: '10261219',
+        date: '2026-12-04',
+        store: '10',
+        dept: 'FF',
+        purpose: '210 : Tr Own Brand Activities (-) — เบิกวัตถุดิบหรือสินค้าเพื่อใช้ในการจัดชิมสินค้า Own Brand',
+        defaultCode: '210',
+        items: [
+          { itemNo: '124510', desc: 'ARO กาแฟปรุงสำเร็จ 3IN1 27 ซอง', price: 89.00, qty: 5, uom: 'units', total: 445.00, code: '210' },
+          { itemNo: '450670', desc: 'ARO ถ้วยชิมกระดาษ 2 ออนซ์ แพ็ค 50 ใบ', price: 35.00, qty: 4, uom: 'units', total: 140.00, code: '210' }
+        ],
+        totalAmount: 585.00,
+        requestedBy: 'มัทมน',
+        sosSupportBy: 'SOS Support',
+        status: 'Adjusted',
+        createdAt: '2026-12-04T11:05:00'
+      },
+      {
+        docNo: '10261220',
+        date: '2026-12-05',
+        store: '10',
+        dept: 'BK',
+        purpose: '231 : Tr Kitchen Production (-) — เบิกวัตถุดิบเพื่อนำมาผลิตแผนก kitchen (ไก่ย่าง, ไอศกรีม)',
+        defaultCode: '231',
+        items: [
+          { itemNo: '330112', desc: 'อกไก่สดแช่เย็น อนามัย แพ็ค 2 กก.', price: 158.00, qty: 6, uom: 'KG', total: 948.00, code: '231' },
+          { itemNo: '420884', desc: 'ไอศกรีมวานิลลา 6 ลิตร (สำหรับจัดชิม/ครัว)', price: 320.00, qty: 2, uom: 'units', total: 640.00, code: '231' }
+        ],
+        totalAmount: 1588.00,
+        requestedBy: 'สมพร',
+        sosSupportBy: 'SOS Support',
+        status: 'Adjusted',
+        createdAt: '2026-12-05T08:45:00'
+      }
+    ];
+
+    /**
+     * =========================================================================
+     * STORAGE KEYS & STATE MANAGEMENT
+     * =========================================================================
+     */
+    const STORAGE_KEYS = {
+      ITEMS: 'makro_st10_items_v2',
+      REQS: 'makro_st10_requisitions_v2',
+      SEQ_STATE: 'makro_st10_seq_state_v2',
+      ACTIVE_LOCKS: 'makro_st10_active_locks_v2',
+      SESSION_USER: 'makro_st10_session_user_v2' // (legacy, unused)
+    };
+
+    // ============================================================
+    // รหัสผ่านสำหรับ "แก้ไขสมุดคุม" และ "อัพโหลด/แก้ไข ItemList"
+    // เปลี่ยนรหัสได้ที่บรรทัดนี้ (ไม่ต้องใส่รหัสเพื่อเข้าใช้งานหน้าสร้างใบเบิก)
+    // ============================================================
+    const ADMIN_PASSWORD = '1010';
+    const ADMIN_SESSION_KEY = 'makro_st10_admin_unlocked_v1';
+
+    // Unique Tab ID for Concurrency / Multi-window lock simulation
+    const TAB_INSTANCE_ID = 'TAB_' + Math.random().toString(36).substring(2, 9).toUpperCase();
+
+    let appState = {
+      currentUser: { name: 'ผู้ใช้งาน', role: 'REQUESTER', defaultDept: 'SOS' },
+      adminUnlocked: false,
+      items: [],
+      requisitions: [],
+      formRows: [],
+      editingDocNo: null
+    };
+
+    /**
+     * =========================================================================
+     * INITIALIZATION & CROSS-TAB STORAGE SYNC
+     * =========================================================================
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      loadPersistedData();
+      populateReasonCodeDropdowns();
+      renderPrintReferenceTables();
+      // Set current date locked to today
+      const todayStr = getCurrentDateString();
+      const dateInput = document.getElementById('doc-date');
+      dateInput.value = todayStr;
+      dateInput.min = todayStr;
+      dateInput.max = todayStr;
+
+      // No login screen: open straight to the requisition form
+      appState.adminUnlocked = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+      unlockAppUI();
+
+      // Listen for real-time updates from other browser tabs (Concurrency Prevention)
+      window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEYS.REQS || e.key === STORAGE_KEYS.SEQ_STATE || e.key === STORAGE_KEYS.ACTIVE_LOCKS) {
+          loadPersistedData();
+          if (!appState.editingDocNo) {
+            reserveNextSequence(false);
+          }
+          renderControlBook();
+          renderDashboard();
+          showToast('ซิงค์ข้อมูลเลขที่ใบเบิกล่าสุดจากเครื่องอื่นแล้ว', 'info');
+        }
+        if (e.key === STORAGE_KEYS.ITEMS) {
+          loadPersistedData();
+          renderItemManagerTable();
+        }
+      });
+    });
+
+    function loadPersistedData() {
+      // Load Items
+      const rawItems = localStorage.getItem(STORAGE_KEYS.ITEMS);
+      if (rawItems) {
+        const parsedItems = JSON.parse(rawItems);
+        if (parsedItems && parsedItems[ITEMS_IDB_MARK]) {
+          if (!Array.isArray(appState.items)) appState.items = [];
+          loadItemsFromIdb();
+        } else {
+          appState.items = parsedItems;
+        }
+      } else {
+        appState.items = [...DEFAULT_ITEMS];
+        persistItems();
+      }
+
+      // Load Requisitions
+      const rawReqs = localStorage.getItem(STORAGE_KEYS.REQS);
+      if (rawReqs) {
+        appState.requisitions = JSON.parse(rawReqs);
+      } else {
+        appState.requisitions = [...DEFAULT_REQUISITIONS];
+        localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(appState.requisitions));
+      }
+
+      updateBadgeCounts();
+    }
+
+    function updateBadgeCounts() {
+      document.getElementById('badge-doc-count').textContent = appState.requisitions.length;
+      document.getElementById('item-db-count').textContent = appState.items.length.toLocaleString();
+    }
+
+    /**
+     * =========================================================================
+     * 1. ADMIN PASSWORD (Control Book + ItemList editing only)
+     * =========================================================================
+     */
+    let adminPendingCb = null;
+
+    function requireAdmin(cb) {
+      if (appState.adminUnlocked) { if (cb) cb(); return true; }
+      adminPendingCb = cb || null;
+      document.getElementById('admin-error').textContent = '';
+      document.getElementById('admin-password-input').value = '';
+      document.getElementById('admin-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('admin-password-input').focus(), 30);
+      return false;
+    }
+    function closeAdminModal() {
+      document.getElementById('admin-modal').classList.add('hidden');
+      adminPendingCb = null;
+    }
+    function submitAdminPassword() {
+      const val = document.getElementById('admin-password-input').value;
+      if (val !== ADMIN_PASSWORD) {
+        document.getElementById('admin-error').textContent = 'รหัสผ่านไม่ถูกต้อง';
+        document.getElementById('admin-password-input').select();
+        return;
+      }
+      appState.adminUnlocked = true;
+      sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+      const cb = adminPendingCb;
+      closeAdminModal();
+      refreshAdminUI();
+      showToast('ปลดล็อกโหมดผู้ดูแลแล้ว', 'success');
+      if (cb) cb();
+    }
+    function lockAdmin() {
+      appState.adminUnlocked = false;
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      refreshAdminUI();
+      showToast('ล็อกโหมดผู้ดูแลแล้ว', 'info');
+    }
+    function toggleAdminLock() {
+      if (appState.adminUnlocked) lockAdmin(); else requireAdmin();
+    }
+    function refreshAdminUI() {
+      const on = appState.adminUnlocked;
+      const label = document.getElementById('admin-toggle-label');
+      if (label) label.textContent = on ? '🔓 โหมดผู้ดูแล: ปลดล็อกแล้ว (กดเพื่อล็อก)' : '🔒 โหมดผู้ดูแล: ล็อก';
+      document.querySelectorAll('.admin-banner').forEach(el => {
+        el.className = 'admin-banner no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs border ' +
+          (on ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-900');
+        el.querySelector('.admin-banner-text').textContent = on
+          ? '🔓 ปลดล็อกแล้ว — แก้ไข/อัพโหลดได้'
+          : '🔒 ดูข้อมูลได้อย่างเดียว — ต้องใส่รหัสผ่านก่อนแก้ไขหรืออัพโหลด';
+        const btn = el.querySelector('.admin-banner-btn');
+        btn.textContent = on ? 'ล็อก' : 'ใส่รหัสผ่าน';
+        btn.className = 'admin-banner-btn px-3 py-1.5 rounded-xl text-xs font-bold ' + (on ? 'bg-white border border-emerald-200 text-emerald-800 hover:bg-emerald-100' : 'bg-gray-900 text-white hover:bg-gray-800');
+      });
+      if (typeof renderControlBook === 'function' && appState.requisitions) renderControlBook();
+      if (typeof renderItemManagerTable === 'function' && appState.items) renderItemManagerTable();
+    }
+
+    function unlockAppUI() {
+      refreshAdminUI();
+      if (appState.formRows.length === 0) {
+        resetNewForm();
+      }
+      restoreDraftIfAny();
+      renderItemManagerTable();
+      renderControlBook();
+      renderDashboard();
+      lucide.createIcons();
+      focusQuickSearch();
+    }
+
+    /**
+     * =========================================================================
+     * 2. CONCURRENCY-SAFE SEQUENCE NUMBERING (Store 10 + YY + MM + Running)
+     * =========================================================================
+     */
+    function getYearMonthPrefix(dateStr) {
+      const lockedDate = getCurrentDateString();
+      const d = new Date((dateStr || lockedDate) + 'T00:00:00');
+      const yy = String(d.getFullYear()).slice(-2);
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const store = (document.getElementById('doc-store')?.value || '10').trim() || '10';
+      return { store, yy, mm, prefix: `${store}${yy}${mm}`, ymKey: `${yy}${mm}` };
+    }
+
+    function getCurrentDateString() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function enforceLockedCurrentDate() {
+      const todayStr = getCurrentDateString();
+      const dateInput = document.getElementById('doc-date');
+      if (dateInput && dateInput.value !== todayStr) {
+        dateInput.value = todayStr;
+      }
+      return todayStr;
+    }
+
+    function reserveNextSequence(notify = false) {
+      const dateStr = enforceLockedCurrentDate();
+      const { yy, mm, prefix, ymKey } = getYearMonthPrefix(dateStr);
+
+      document.getElementById('lbl-yy').textContent = yy;
+      document.getElementById('lbl-mm').textContent = mm;
+      document.getElementById('seq-prefix-preview').textContent = prefix;
+
+      // Read sequence state & existing docs to guarantee no collision
+      let seqState = JSON.parse(localStorage.getItem(STORAGE_KEYS.SEQ_STATE) || '{}');
+      // Default starting sequence = 21 (e.g., 10261221)
+      let currentNext = seqState[ymKey] ? parseInt(seqState[ymKey], 10) : 21;
+
+      // Scan existing requisitions for highest sequence in this YYMM
+      appState.requisitions.forEach(req => {
+        if (req.docNo && req.docNo.startsWith(prefix)) {
+          const suffix = parseInt(req.docNo.slice(prefix.length), 10);
+          if (!isNaN(suffix) && suffix >= currentNext) {
+            currentNext = suffix + 1;
+          }
+        }
+      });
+
+      // Check active locks held by other concurrent tabs (within last 15 mins)
+      let activeLocks = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVE_LOCKS) || '{}');
+      const now = Date.now();
+      Object.keys(activeLocks).forEach(lockDocNo => {
+        const lockInfo = activeLocks[lockDocNo];
+        if (now - lockInfo.timestamp > 15 * 60 * 1000) {
+          delete activeLocks[lockDocNo];
+        } else if (lockInfo.tabId !== TAB_INSTANCE_ID && lockDocNo.startsWith(prefix)) {
+          const lockedSeq = parseInt(lockDocNo.slice(prefix.length), 10);
+          if (!isNaN(lockedSeq) && lockedSeq >= currentNext) {
+            currentNext = lockedSeq + 1;
+          }
+        }
+      });
+
+      const seqFormatted = String(currentNext).padStart(2, '0');
+      const reservedDocNo = `${prefix}${seqFormatted}`;
+
+      // Claim atomic lock for this tab
+      releaseTabLock(activeLocks);
+      activeLocks[reservedDocNo] = { tabId: TAB_INSTANCE_ID, timestamp: now, user: appState.currentUser?.name || 'User' };
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_LOCKS, JSON.stringify(activeLocks));
+
+      document.getElementById('doc-no-input').value = reservedDocNo;
+      document.getElementById('next-seq-input').value = currentNext;
+      document.getElementById('lock-status-text').textContent = `จองเลขที่ ${reservedDocNo} สำเร็จ (ป้องกันเลขซ้ำข้ามเครื่อง)`;
+
+      if (notify) {
+        showToast(`จองเลขที่ใบเบิกถัดไป: ${reservedDocNo}`, 'success');
+      }
+      return reservedDocNo;
+    }
+
+    function releaseTabLock(locksObj = null) {
+      let activeLocks = locksObj || JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVE_LOCKS) || '{}');
+      Object.keys(activeLocks).forEach(docNo => {
+        if (activeLocks[docNo].tabId === TAB_INSTANCE_ID) {
+          delete activeLocks[docNo];
+        }
+      });
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_LOCKS, JSON.stringify(activeLocks));
+    }
+
+    function updateSequenceCounter() {
+      if (!appState.adminUnlocked) { requireAdmin(() => updateSequenceCounter()); return; }
+      const dateStr = document.getElementById('doc-date').value;
+      const { ymKey } = getYearMonthPrefix(dateStr);
+      const newVal = parseInt(document.getElementById('next-seq-input').value, 10);
+      if (isNaN(newVal) || newVal < 1) {
+        showToast('กรุณาระบุเลขรันที่ถูกต้อง', 'error');
+        return;
+      }
+      let seqState = JSON.parse(localStorage.getItem(STORAGE_KEYS.SEQ_STATE) || '{}');
+      seqState[ymKey] = newVal;
+      localStorage.setItem(STORAGE_KEYS.SEQ_STATE, JSON.stringify(seqState));
+      if (!appState.editingDocNo) {
+        reserveNextSequence(true);
+      }
+      showToast(`อัพเดทเลขรันเริ่มต้นเป็น ${newVal} เรียบร้อย`, 'success');
+    }
+
+    function onDocDateChange() {
+      if (!appState.editingDocNo) {
+        reserveNextSequence(false);
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 3. REQUISITION FORM LOGIC & REASON CODES
+     * =========================================================================
+     */
+    function populateReasonCodeDropdowns() {
+      const select = document.getElementById('default-reason-code');
+      select.innerHTML = '';
+
+      const groups = [
+        { key: 'STORE', label: 'Transfer Store (สาขาเบิกใช้ / จัดชิม)' },
+        { key: 'HO', label: 'Transfer HO (สำนักงานใหญ่ขอเบิก)' },
+        { key: 'WH', label: 'Transfer WH (คลังสินค้าขอเบิก)' }
+      ];
+
+      groups.forEach(g => {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = g.label;
+        REASON_CODES.filter(r => r.group === g.key).forEach(r => {
+          const opt = document.createElement('option');
+          opt.value = r.code;
+          opt.textContent = `${r.code} — ${r.purpose.slice(0, 42)}${r.purpose.length > 42 ? '...' : ''}`;
+          if (r.code === '210') opt.selected = true;
+          optgroup.appendChild(opt);
+        });
+        select.appendChild(optgroup);
+      });
+
+      updateReasonCodeHelper('210', true);
+    }
+
+    function updateReasonCodeHelper(code, autoFillPurpose = true) {
+      const found = REASON_CODES.find(r => r.code === String(code));
+      if (found) {
+        document.getElementById('rc-info-title').textContent = found.desc;
+        document.getElementById('rc-info-vat').textContent = `VAT: ${found.vat}`;
+        document.getElementById('rc-info-desc').textContent = found.purpose;
+        if (autoFillPurpose) {
+          document.getElementById('doc-purpose').value = found.purpose;
+        }
+      }
+    }
+
+    function applyDefaultCodeToAllRows() {
+      const code = document.getElementById('default-reason-code').value;
+      updateReasonCodeHelper(code, true);
+      appState.formRows.forEach(row => {
+        row.code = code;
+      });
+      renderFormRows();
+    }
+
+    function normalizeUom(rawUom) {
+      const u = String(rawUom || '').trim().toUpperCase();
+      if (u === 'KG' || u === 'KGS' || u === 'KILO' || u === 'กก.' || u === 'กก') return 'KG';
+      return 'units';
+    }
+
+    function resetNewForm() {
+      appState.editingDocNo = null;
+      document.getElementById('editing-mode-badge').classList.add('hidden');
+      document.getElementById('default-reason-code').value = '210';
+      updateReasonCodeHelper('210', true);
+
+      const defaultCode = '210';
+      appState.formRows = [
+        { itemNo: '', desc: '', price: 0, qty: 1, uom: 'units', total: 0, code: defaultCode }
+      ];
+
+      document.getElementById('sig-requested').value = '';
+
+      reserveNextSequence(false);
+      renderFormRows();
+    }
+
+    function addEmptyItemRow(prefill = null) {
+      if (appState.formRows.length >= 25) {
+        showToast('แบบฟอร์มรองรับสูงสุด 25 บรรทัดต่อ 1 ใบเบิก', 'error');
+        return;
+      }
+      const defaultCode = document.getElementById('default-reason-code').value || '210';
+      if (prefill) {
+        const normalizedUom = normalizeUom(prefill.uom);
+        // Check if first row is empty, replace it instead of appending
+        if (appState.formRows.length === 1 && !appState.formRows[0].itemNo && !appState.formRows[0].desc) {
+          appState.formRows[0] = {
+            itemNo: prefill.itemNo,
+            desc: prefill.desc,
+            price: Number(prefill.price) || 0,
+            qty: 1,
+            uom: normalizedUom,
+            total: Number(prefill.price) || 0,
+            code: defaultCode
+          };
+        } else {
+          appState.formRows.push({
+            itemNo: prefill.itemNo,
+            desc: prefill.desc,
+            price: Number(prefill.price) || 0,
+            qty: 1,
+            uom: normalizedUom,
+            total: Number(prefill.price) || 0,
+            code: defaultCode
+          });
+        }
+      } else {
+        appState.formRows.push({
+          itemNo: '',
+          desc: '',
+          price: 0,
+          qty: 1,
+          uom: 'units',
+          total: 0,
+          code: defaultCode
+        });
+      }
+      renderFormRows();
+    }
+
+    function removeFormRow(index) {
+      if (appState.formRows.length === 1) {
+        const defaultCode = document.getElementById('default-reason-code').value || '210';
+        appState.formRows[0] = { itemNo: '', desc: '', price: 0, qty: 1, uom: 'units', total: 0, code: defaultCode };
+      } else {
+        appState.formRows.splice(index, 1);
+      }
+      renderFormRows();
+    }
+
+    function onRowFieldChange(index, field, value) {
+      const row = appState.formRows[index];
+      if (!row) return;
+
+      // Only QTY, UOM (units/KG), and Reason Code are editable on the requisition line
+      if (field === 'qty') {
+        const parsedQty = parseFloat(value);
+        row.qty = isNaN(parsedQty) || parsedQty < 0 ? 0 : parsedQty;
+      } else if (field === 'uom') {
+        row.uom = normalizeUom(value);
+      } else if (field === 'code') {
+        row.code = value;
+        updateReasonCodeHelper(value, true);
+      }
+
+      row.total = Number((row.price * row.qty).toFixed(2));
+      renderFormRows();
+    }
+
+    function renderFormRows() {
+      const tbody = document.getElementById('requisition-items-tbody');
+      tbody.innerHTML = '';
+      const issueMap = buildIssueMap(validateForm());
+
+      let grandTotal = 0;
+      let totalQty = 0;
+
+      appState.formRows.forEach((row, idx) => {
+        row.uom = normalizeUom(row.uom);
+        row.total = Number(((Number(row.price) || 0) * (Number(row.qty) || 0)).toFixed(2));
+        grandTotal += row.total;
+        totalQty += Number(row.qty) || 0;
+
+        const hasItem = Boolean(row.itemNo);
+        const rowIssues = issueMap[idx] || [];
+        const rowErr = rowIssues.some(x => x.level === 'error');
+        const qtyBorder = rowErr ? 'border-red-400 bg-red-50' : 'border-ios-blue/40';
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-gray-50/80 transition ' + (rowErr ? 'bg-red-50/70' : (rowIssues.length ? 'bg-amber-50/70' : ''));
+        if (rowIssues.length) tr.title = rowIssues.map(x => x.msg).join('\n');
+        tr.innerHTML = `
+          <td class="py-2 px-3 text-center text-xs font-bold text-gray-400">${idx + 1}</td>
+          <td class="py-2 px-2">
+            <div class="w-full px-2.5 py-1.5 rounded-lg bg-gray-100/80 border border-gray-200/80 text-xs font-bold ${hasItem ? 'text-makro-red' : 'text-gray-400'} select-all">
+              ${hasItem ? escapeHtml(row.itemNo) : '— เลือกจากค้นหา —'}
+            </div>
+          </td>
+          <td class="py-2 px-2">
+            <div class="w-full px-2.5 py-1.5 rounded-lg bg-gray-100/80 border border-gray-200/80 text-xs ${hasItem ? 'text-ios-text font-medium' : 'text-gray-400'}">
+              ${hasItem ? escapeHtml(row.desc) : 'กรุณาค้นหาสินค้าด้านบนเพื่อเพิ่มรายการ'}
+            </div>
+          </td>
+          <td class="py-2 px-2">
+            <div class="w-full px-2.5 py-1.5 rounded-lg bg-gray-100/80 border border-gray-200/80 text-xs font-semibold text-right text-gray-700">
+              ${row.price > 0 ? formatCurrency(row.price) : '0.00'}
+            </div>
+          </td>
+          <td class="py-2 px-2">
+            <input type="number" step="0.01" min="0" value="${row.qty || ''}" onchange="onRowFieldChange(${idx}, 'qty', this.value)" data-qty="${idx}" onkeydown="onQtyKeydown(event, ${idx})" onfocus="this.select()" placeholder="1" ${!hasItem ? 'disabled' : ''} class="w-full px-2 py-1.5 rounded-lg bg-white border-2 ${qtyBorder} text-xs font-extrabold text-center text-ios-text focus:border-ios-blue focus:outline-none disabled:bg-gray-100 disabled:border-gray-200 disabled:text-gray-400" />
+          </td>
+          <td class="py-2 px-2">
+            <select onchange="onRowFieldChange(${idx}, 'uom', this.value)" ${!hasItem ? 'disabled' : ''} class="w-full px-2 py-1.5 rounded-lg bg-white border-2 border-ios-blue/40 text-xs font-bold text-center text-ios-text focus:border-ios-blue focus:outline-none disabled:bg-gray-100 disabled:border-gray-200 disabled:text-gray-400">
+              <option value="units" ${row.uom === 'units' ? 'selected' : ''}>units</option>
+              <option value="KG" ${row.uom === 'KG' ? 'selected' : ''}>KG</option>
+            </select>
+          </td>
+          <td class="py-2 px-3 text-right text-xs font-bold text-ios-text">
+            ${row.total > 0 ? formatCurrency(row.total) : '0.00'}
+          </td>
+          <td class="py-2 px-2">
+            <select onchange="onRowFieldChange(${idx}, 'code', this.value)" class="w-full px-2 py-1.5 rounded-lg bg-gray-50 border border-gray-200 text-xs font-bold text-center text-makro-red focus:bg-white focus:border-ios-blue focus:outline-none">
+              ${REASON_CODES.map(r => `<option value="${r.code}" ${r.code === row.code ? 'selected' : ''}>${r.code}</option>`).join('')}
+            </select>
+          </td>
+          <td class="py-2 px-2 text-center">
+            <button type="button" onclick="removeFormRow(${idx})" class="p-1.5 rounded-lg text-gray-400 hover:text-makro-red hover:bg-red-50 transition" title="ลบบรรทัด">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      document.getElementById('row-counter-lbl').textContent = appState.formRows.length;
+      document.getElementById('total-qty-display').textContent = totalQty;
+      document.getElementById('grand-total-display').textContent = formatCurrency(grandTotal);
+      updateStickyBar();
+      scheduleDraftSave();
+      lucide.createIcons();
+    }
+
+    // Quick Autocomplete Search from ItemList (keyboard-first)
+    let quickMatches = [];
+    let quickActive = 0;
+
+    let itemKeyCache = new WeakMap();
+    function scoreItem(it, tokens, q) {
+      let k = itemKeyCache.get(it);
+      if (!k) { k = { no: String(it.itemNo).toLowerCase(), desc: String(it.desc).toLowerCase() }; itemKeyCache.set(it, k); }
+      const no = k.no;
+      const desc = k.desc;
+      const hay = no + ' ' + desc;
+      for (const t of tokens) { if (!hay.includes(t)) return -1; }
+      if (no === q) return 1000;
+      if (no.startsWith(q)) return 500;
+      if (no.includes(q)) return 300;
+      if (desc.startsWith(q)) return 200;
+      return 100;
+    }
+
+    function handleQuickSearch(query) {
+      const box = document.getElementById('quick-search-results');
+      const q = query.trim().toLowerCase();
+      if (!q) {
+        quickMatches = [];
+        box.classList.add('hidden');
+        return;
+      }
+      const tokens = q.split(/\s+/);
+      quickMatches = appState.items
+        .map(it => ({ it, sc: scoreItem(it, tokens, q) }))
+        .filter(x => x.sc >= 0)
+        .sort((a, b) => b.sc - a.sc)
+        .slice(0, 15)
+        .map(x => x.it);
+      quickActive = 0;
+      renderQuickResults();
+    }
+
+    function renderQuickResults() {
+      const box = document.getElementById('quick-search-results');
+      if (quickMatches.length === 0) {
+        box.innerHTML = `<div class="p-3.5 text-xs text-gray-500 text-center">ไม่พบสินค้าที่ค้นหาใน Dept 1-10, 33-46</div>`;
+      } else {
+        box.innerHTML = quickMatches.map((it, i) => {
+          const inUse = appState.formRows.some(r => r.itemNo === it.itemNo);
+          return `
+          <button type="button" data-qidx="${i}" onclick="selectQuickSearchIndex(${i})" class="w-full text-left px-3.5 py-2.5 transition flex items-center justify-between gap-2 ${i === quickActive ? 'bg-blue-50' : 'hover:bg-blue-50/60'}">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="px-1.5 py-0.5 rounded bg-gray-100 text-[10px] font-bold text-gray-600">Dept ${escapeHtml(String(it.dept))}</span>
+                <span class="text-xs font-bold text-makro-red">${escapeHtml(it.itemNo)}</span>
+                ${inUse ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">อยู่ในใบแล้ว</span>' : ''}
+              </div>
+              <div class="text-xs text-ios-text truncate mt-0.5">${escapeHtml(it.desc)}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-xs font-extrabold text-ios-text">฿${Number(it.price).toFixed(2)}</div>
+              <div class="text-[10px] text-gray-400">${escapeHtml(normalizeUom(it.uom))}</div>
+            </div>
+          </button>`;
+        }).join('') + `<div class="px-3.5 py-1.5 text-[10px] text-gray-400 bg-gray-50">↑↓ เลือก • Enter เพิ่มรายการ • Esc ปิด</div>`;
+      }
+      box.classList.remove('hidden');
+      const active = box.querySelector(`[data-qidx="${quickActive}"]`);
+      if (active) active.scrollIntoView({ block: 'nearest' });
+    }
+
+    function onQuickSearchKeydown(e) {
+      const box = document.getElementById('quick-search-results');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!quickMatches.length) return;
+        e.preventDefault();
+        const n = quickMatches.length;
+        quickActive = (quickActive + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        renderQuickResults();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (quickMatches.length) selectQuickSearchIndex(quickActive);
+      } else if (e.key === 'Escape') {
+        box.classList.add('hidden');
+      }
+    }
+
+    function selectQuickSearchIndex(i) {
+      const it = quickMatches[i];
+      if (it) selectQuickSearchItem(it);
+    }
+
+    function selectQuickSearchItem(item) {
+      const input = document.getElementById('quick-item-search');
+      input.value = '';
+      document.getElementById('quick-search-results').classList.add('hidden');
+      quickMatches = [];
+
+      const existing = appState.formRows.findIndex(r => r.itemNo === item.itemNo);
+      if (existing !== -1) {
+        showToast(`${item.itemNo} อยู่ในใบเบิกแล้ว (บรรทัด ${existing + 1}) — ปรับจำนวนที่ช่อง QTY`, 'info');
+        focusQtyRow(existing);
+        return;
+      }
+      addEmptyItemRow(item);
+      const idx = appState.formRows.findIndex(r => r.itemNo === item.itemNo);
+      if (idx !== -1) focusQtyRow(idx); else input.focus();
+    }
+
+    // Close autocomplete when clicking outside
+    document.addEventListener('click', (e) => {
+      const searchInput = document.getElementById('quick-item-search');
+      const resultsBox = document.getElementById('quick-search-results');
+      if (searchInput && resultsBox && !searchInput.contains(e.target) && !resultsBox.contains(e.target)) {
+        resultsBox.classList.add('hidden');
+      }
+    });
+
+    /**
+     * =========================================================================
+     * 4. SAVE REQUISITION TO CONTROL BOOK & CONCURRENCY VALIDATION
+     * =========================================================================
+     */
+    function saveRequisition(silent = false) {
+      const docNo = document.getElementById('doc-no-input').value.trim();
+      const date = enforceLockedCurrentDate();
+      const store = document.getElementById('doc-store').value.trim() || '10';
+      const dept = document.getElementById('doc-dept').value.trim().toUpperCase() || 'SOS';
+      const purpose = document.getElementById('doc-purpose').value.trim();
+      const defaultCode = document.getElementById('default-reason-code').value;
+
+      if (!docNo) {
+        showToast('กรุณาระบุเลขที่ใบเบิก', 'error');
+        return null;
+      }
+
+      // Filter non-empty rows
+      const validItems = appState.formRows.filter(r => r.itemNo.trim() !== '' || r.desc.trim() !== '');
+      if (validItems.length === 0) {
+        showToast('กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ', 'error');
+        return null;
+      }
+
+      // Reload latest requisitions from storage to check real-time collision
+      const latestReqs = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQS) || '[]');
+      const existingIndex = latestReqs.findIndex(r => r.docNo === docNo);
+
+      if (existingIndex !== -1 && latestReqs[existingIndex].status === 'Void') {
+        showToast(`ใบเบิก ${docNo} ถูกยกเลิก (Void) แล้ว ไม่สามารถบันทึกทับได้`, 'error');
+        return null;
+      }
+
+      if (existingIndex !== -1 && appState.editingDocNo !== docNo) {
+        // Collision detected! Auto-assign next available number
+        const newDocNo = reserveNextSequence(false);
+        showToast(`เลขที่ ${docNo} ถูกใช้งานไปแล้ว ระบบเปลี่ยนเป็นเลขที่ ${newDocNo} ให้อัตโนมัติ กรุณากดบันทึกอีกครั้ง`, 'error');
+        return null;
+      }
+
+      const totalAmount = validItems.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+      const requestedBy = document.getElementById('sig-requested').value.trim();
+      const sosSupportBy = existingIndex !== -1 ? (latestReqs[existingIndex].sosSupportBy || 'SOS Support') : 'SOS Support';
+
+      const record = {
+        docNo,
+        date,
+        store,
+        dept,
+        purpose: purpose || (REASON_CODES.find(r => r.code === defaultCode)?.desc || ''),
+        defaultCode,
+        items: validItems,
+        totalAmount: Number(totalAmount.toFixed(2)),
+        requestedBy,
+        sosSupportBy,
+        status: existingIndex !== -1 ? (latestReqs[existingIndex].status || 'Pending') : 'Pending',
+        createdAt: existingIndex !== -1 ? latestReqs[existingIndex].createdAt : new Date().toISOString(),
+        printedAt: existingIndex !== -1 ? latestReqs[existingIndex].printedAt : undefined,
+        printCount: existingIndex !== -1 ? (latestReqs[existingIndex].printCount || 0) : 0
+      };
+
+      if (existingIndex !== -1) {
+        latestReqs[existingIndex] = record;
+      } else {
+        latestReqs.unshift(record);
+        // Advance sequence counter in localStorage
+        const { ymKey, prefix } = getYearMonthPrefix(date);
+        if (docNo.startsWith(prefix)) {
+          const usedSeq = parseInt(docNo.slice(prefix.length), 10);
+          if (!isNaN(usedSeq)) {
+            let seqState = JSON.parse(localStorage.getItem(STORAGE_KEYS.SEQ_STATE) || '{}');
+            seqState[ymKey] = Math.max(seqState[ymKey] || 21, usedSeq + 1);
+            localStorage.setItem(STORAGE_KEYS.SEQ_STATE, JSON.stringify(seqState));
+          }
+        }
+      }
+
+      localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latestReqs));
+      appState.requisitions = latestReqs;
+      appState.editingDocNo = docNo;
+      clearDraft();
+      document.getElementById('editing-mode-badge').classList.remove('hidden');
+
+      releaseTabLock();
+      updateBadgeCounts();
+      renderControlBook();
+      renderDashboard();
+
+      if (!silent) {
+        const left = validateForm().length;
+        showToast(`บันทึกใบเบิกเลขที่ ${docNo} ลงสมุดคุมเรียบร้อย` + (left ? ` (ยังมี ${left} จุดที่ควรตรวจก่อนพิมพ์)` : ''), 'success');
+      }
+      return record;
+    }
+
+    /**
+     * =========================================================================
+     * 5. DUPLEX A4 PRINT VIEW (FRONT: MAKRO FORM | BACK: REASON CODES)
+     * =========================================================================
+     */
+    function saveAndPrintDuplex() {
+      const issues = validateForm();
+      if (issues.length) {
+        openIssueModal(issues, doSaveAndPrint);
+        return;
+      }
+      doSaveAndPrint();
+    }
+
+    function doSaveAndPrint() {
+      const record = saveRequisition(true);
+      if (!record) return;
+      prepareAndTriggerPrint(record);
+    }
+
+    function printExistingRequisition(docNo) {
+      const record = appState.requisitions.find(r => r.docNo === docNo);
+      if (!record) return;
+      prepareAndTriggerPrint(record);
+    }
+
+    function prepareAndTriggerPrint(record) {
+      if (record.status === 'Void') {
+        showToast(`ใบเบิก ${record.docNo} ถูกยกเลิก (Void) ไม่สามารถพิมพ์ได้`, 'error');
+        return;
+      }
+      // Populate Page 1 (Front Form)
+      document.getElementById('print-doc-no').textContent = record.docNo;
+      document.getElementById('print-store').textContent = record.store || '10';
+      document.getElementById('print-dept').textContent = record.dept || '';
+      document.getElementById('print-purpose').textContent = record.purpose || '';
+
+      const tbody = document.getElementById('print-items-tbody');
+      tbody.innerHTML = '';
+
+      // Exactly 25 rows matching Makro paper form
+      for (let i = 0; i < 25; i++) {
+        const item = record.items[i];
+        const tr = document.createElement('tr');
+        if (item) {
+          tr.innerHTML = `
+            <td style="text-align:center; font-weight:600;">${escapeHtml(item.itemNo)}</td>
+            <td style="text-align:left;">${escapeHtml(item.desc)}</td>
+            <td style="text-align:right;">${item.price ? formatCurrency(item.price) : ''}</td>
+            <td style="text-align:center;">${item.qty || ''}</td>
+            <td style="text-align:center;">${escapeHtml(item.uom || '')}</td>
+            <td style="text-align:right; font-weight:600;">${item.total ? formatCurrency(item.total) : ''}</td>
+            <td style="text-align:center; font-weight:700;">${escapeHtml(item.code || record.defaultCode)}</td>
+          `;
+        } else {
+          tr.innerHTML = `<td></td><td></td><td></td><td></td><td></td><td></td><td></td>`;
+        }
+        tbody.appendChild(tr);
+      }
+
+      document.getElementById('print-grand-total').textContent = record.totalAmount > 0 ? formatCurrency(record.totalAmount) : '';
+
+      // Format Short Date & Single Signatory (Requested by Only)
+      const formattedDate = formatShortDate(record.date);
+      document.getElementById('print-sig-req').textContent = record.requestedBy ? `(${record.requestedBy})` : '';
+      document.getElementById('print-date-1').textContent = formattedDate;
+
+      markPrinted(record.docNo);
+      setTimeout(() => {
+        window.print();
+      }, 150);
+    }
+
+    function renderPrintReferenceTables() {
+      const storeTbody = document.getElementById('print-ref-store-tbody');
+      const hoTbody = document.getElementById('print-ref-ho-tbody');
+      const whTbody = document.getElementById('print-ref-wh-tbody');
+      if (!storeTbody || !hoTbody || !whTbody) return;
+
+      storeTbody.innerHTML = REASON_CODES.filter(r => r.group === 'STORE').map(r => `
+        <tr>
+          <td style="font-weight:600;">${escapeHtml(r.desc)}</td>
+          <td style="text-align:center; font-weight:700;">${r.vat}</td>
+          <td>${escapeHtml(r.purpose)}</td>
+        </tr>
+      `).join('');
+
+      hoTbody.innerHTML = REASON_CODES.filter(r => r.group === 'HO').map(r => `
+        <tr>
+          <td style="font-weight:600;">${escapeHtml(r.desc)}</td>
+          <td style="text-align:center; font-weight:700;">${r.vat}</td>
+          <td>${escapeHtml(r.purpose)}</td>
+        </tr>
+      `).join('');
+
+      whTbody.innerHTML = REASON_CODES.filter(r => r.group === 'WH').map(r => `
+        <tr>
+          <td style="font-weight:600;">${escapeHtml(r.desc)}</td>
+          <td style="text-align:center; font-weight:700;">${r.vat}</td>
+          <td>${escapeHtml(r.purpose)}</td>
+        </tr>
+      `).join('');
+
+      // Give each table height in proportion to its row count so rows are evenly sized on the sheet
+      [['store', storeTbody], ['ho', hoTbody], ['wh', whTbody]].forEach(([k, tb]) => {
+        const wrap = document.getElementById(`print-ref-${k}-wrap`);
+        if (wrap) wrap.style.flexGrow = String(tb.children.length + 1);
+      });
+    }
+
+    /**
+     * =========================================================================
+     * 6. CONTROL BOOK RENDERING & ACTIONS
+     * =========================================================================
+     */
+    function renderControlBook() {
+      const search = (document.getElementById('control-search')?.value || '').toLowerCase();
+      const monthFilter = document.getElementById('control-month-filter')?.value || 'ALL';
+      const statusFilter = document.getElementById('control-status-filter')?.value || 'ALL';
+
+      // Populate Month Filter dynamically
+      const monthSelect = document.getElementById('control-month-filter');
+      const uniqueMonths = [...new Set(appState.requisitions.map(r => r.date?.slice(0, 7)).filter(Boolean))].sort().reverse();
+      const currentMonthVal = monthSelect.value;
+      monthSelect.innerHTML = `<option value="ALL">ทุกเดือน (All Months)</option>` +
+        uniqueMonths.map(m => `<option value="${m}" ${m === currentMonthVal ? 'selected' : ''}>เดือน ${formatMonthLabel(m)}</option>`).join('');
+
+      const filtered = appState.requisitions.filter(r => {
+        const matchSearch = !search ||
+          r.docNo.toLowerCase().includes(search) ||
+          (r.purpose || '').toLowerCase().includes(search) ||
+          (r.defaultCode || '').includes(search) ||
+          (r.requestedBy || '').toLowerCase().includes(search) ||
+          (r.dept || '').toLowerCase().includes(search);
+        const matchMonth = monthFilter === 'ALL' || (r.date && r.date.startsWith(monthFilter));
+        const matchStatus = statusFilter === 'ALL' || r.status === statusFilter;
+        return matchSearch && matchMonth && matchStatus;
+      });
+
+      const tbody = document.getElementById('control-book-tbody');
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-gray-400">ไม่พบรายการใบเบิกในสมุดคุม</td></tr>`;
+        return;
+      }
+
+      const isSOS = true; // restore button visible to all; password required on click
+      tbody.innerHTML = filtered.map(r => {
+        const codesUsed = [...new Set(r.items.map(i => i.code || r.defaultCode))].join(', ');
+        const isVoid = r.status === 'Void';
+        const isAdjusted = r.status === 'Adjusted';
+        const statusCell = isVoid
+          ? `<span title="${escapeHtml(r.voidReason || '')}" class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-gray-200 text-gray-600 border border-gray-300">⛔ ยกเลิก</span>`
+          : `<button type="button" onclick="toggleDocStatus('${r.docNo}')" class="px-2.5 py-1 rounded-full text-[10px] font-bold transition ${isAdjusted ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">${isAdjusted ? '✓ Adjusted' : '⏳ Pending'}</button>`;
+        const printedTitle = r.printedAt ? `พิมพ์ล่าสุด ${new Date(r.printedAt).toLocaleString('th-TH')}` : '';
+        const printCell = isVoid ? '' : (r.printCount
+          ? `<div class="mt-1 text-[10px] text-ios-subtext" title="${escapeHtml(printedTitle)}">🖨 พิมพ์แล้ว${r.printCount > 1 ? ' ×' + r.printCount : ''}</div>`
+          : `<div class="mt-1 text-[10px] text-gray-400">ยังไม่ได้พิมพ์</div>`);
+        const actions = isVoid
+          ? (isSOS ? `<button type="button" onclick="restoreVoidedDoc('${r.docNo}')" class="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-emerald-100 text-gray-700 hover:text-emerald-700 text-[11px] font-semibold transition">กู้คืน</button>` : '<span class="text-[11px] text-gray-400">—</span>')
+          : `<button type="button" onclick="loadRequisitionForEdit('${r.docNo}')" title="เปิดแก้ไข" class="p-1.5 rounded-lg bg-gray-100 hover:bg-blue-100 text-gray-700 hover:text-ios-blue transition"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
+             <button type="button" onclick="printExistingRequisition('${r.docNo}')" title="ปริ้นหน้า-หลัง" class="p-1.5 rounded-lg bg-red-50 hover:bg-makro-red text-makro-red hover:text-white transition"><i data-lucide="printer" class="w-3.5 h-3.5"></i></button>
+             <button type="button" onclick="openVoidModal('${r.docNo}')" title="ยกเลิกใบเบิก (Void)" class="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-800 text-gray-500 hover:text-white transition"><i data-lucide="ban" class="w-3.5 h-3.5"></i></button>`;
+        return `
+          <tr class="hover:bg-gray-50/90 transition ${isVoid ? 'opacity-60 bg-gray-50' : ''}">
+            <td class="py-3 px-3.5 whitespace-nowrap font-medium text-gray-600">${formatShortDate(r.date)}</td>
+            <td class="py-3 px-3.5 whitespace-nowrap font-extrabold text-makro-red ${isVoid ? 'line-through' : ''}">${escapeHtml(r.docNo)}</td>
+            <td class="py-3 px-3.5 whitespace-nowrap"><span class="px-2 py-0.5 rounded-md bg-gray-100 font-bold text-gray-700">${escapeHtml(r.dept)}</span></td>
+            <td class="py-3 px-3.5 max-w-xs font-medium text-ios-text">
+              <div class="truncate" title="${escapeHtml(r.purpose)}">${escapeHtml(r.purpose)}</div>
+              ${isVoid ? `<div class="text-[10px] text-gray-500 font-normal">ยกเลิกเพราะ: ${escapeHtml(r.voidReason || '-')}${r.voidBy ? ' • โดย ' + escapeHtml(r.voidBy) : ''}</div>` : ''}
+            </td>
+            <td class="py-3 px-3.5 text-center font-bold text-blue-700">${escapeHtml(codesUsed)}</td>
+            <td class="py-3 px-3.5 text-right font-bold text-ios-text">฿${formatCurrency(r.totalAmount)}</td>
+            <td class="py-3 px-3.5 text-gray-700 font-semibold">${escapeHtml(r.sosSupportBy || r.adjustBy || 'SOS Support')}</td>
+            <td class="py-3 px-3.5 text-gray-700 font-medium">${escapeHtml(r.requestedBy || '-')}</td>
+            <td class="py-3 px-3.5 text-center">${statusCell}${printCell}</td>
+            <td class="py-3 px-3.5 text-center whitespace-nowrap"><div class="inline-flex items-center gap-1">${actions}</div></td>
+          </tr>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    function toggleDocStatus(docNo) {
+      if (!appState.adminUnlocked) { requireAdmin(() => toggleDocStatus(docNo)); return; }
+      const idx = appState.requisitions.findIndex(r => r.docNo === docNo);
+      if (idx === -1) return;
+      if (appState.requisitions[idx].status === 'Void') return;
+      const doc = appState.requisitions[idx];
+      if (doc.status === 'Adjusted') {
+        doc.status = 'Pending';
+      } else {
+        doc.status = 'Adjusted';
+        doc.sosSupportBy = 'SOS Support';
+      }
+      localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(appState.requisitions));
+      renderControlBook();
+      showToast(`อัพเดทสถานะใบเบิก ${docNo} เป็น ${doc.status}`, 'success');
+    }
+
+    function loadRequisitionForEdit(docNo) {
+      if (!appState.adminUnlocked) { requireAdmin(() => loadRequisitionForEdit(docNo)); return; }
+      const doc = appState.requisitions.find(r => r.docNo === docNo);
+      if (!doc) return;
+      if (doc.status === 'Void') {
+        showToast(`ใบเบิก ${docNo} ถูกยกเลิก (Void) — กู้คืนก่อนจึงจะแก้ไขได้`, 'error');
+        return;
+      }
+
+      appState.editingDocNo = doc.docNo;
+      document.getElementById('editing-mode-badge').classList.remove('hidden');
+      document.getElementById('doc-no-input').value = doc.docNo;
+      enforceLockedCurrentDate();
+      document.getElementById('doc-store').value = doc.store || '10';
+      document.getElementById('doc-dept').value = doc.dept || 'SOS';
+      document.getElementById('doc-purpose').value = doc.purpose || '';
+      document.getElementById('default-reason-code').value = doc.defaultCode || '210';
+      updateReasonCodeHelper(doc.defaultCode || '210', false);
+
+      document.getElementById('sig-requested').value = doc.requestedBy || '';
+
+      appState.formRows = doc.items.map(it => ({ ...it, uom: normalizeUom(it.uom) }));
+      renderFormRows();
+      switchTab('form');
+      showToast(`โหลดใบเบิกเลขที่ ${docNo} สำหรับแก้ไข`, 'info');
+    }
+
+    function exportControlLogCSV() {
+      const headers = ['Date', 'DocNo', 'Store', 'Dept', 'Purpose', 'ReasonCode', 'TotalAmount', 'SOSSupport', 'RequestedBy', 'Status', 'VoidReason', 'PrintCount'];
+      const rows = appState.requisitions.map(r => [
+        r.date,
+        r.docNo,
+        r.store,
+        r.dept,
+        `"${(r.purpose || '').replace(/"/g, '""')}"`,
+        r.defaultCode,
+        r.totalAmount.toFixed(2),
+        `"${(r.sosSupportBy || 'SOS Support').replace(/"/g, '""')}"`,
+        `"${(r.requestedBy || '').replace(/"/g, '""')}"`,
+        r.status,
+        `"${(r.voidReason || '').replace(/"/g, '""')}"`,
+        r.printCount || 0
+      ]);
+
+      const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Makro_Store10_ControlBook_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    /**
+     * =========================================================================
+     * 7. DASHBOARD ANALYTICS (MONTHLY & REASON CODE SUMMARY)
+     * =========================================================================
+     */
+    function renderDashboard() {
+      const monthSelect = document.getElementById('dash-month-select');
+      const deptSelect = document.getElementById('dash-dept-select');
+
+      const uniqueMonths = [...new Set(appState.requisitions.map(r => r.date?.slice(0, 7)).filter(Boolean))].sort().reverse();
+      const currentMonth = monthSelect.value;
+      monthSelect.innerHTML = `<option value="ALL">ทุกเดือน (ทั้งหมด)</option>` +
+        uniqueMonths.map(m => `<option value="${m}" ${m === currentMonth ? 'selected' : ''}>เดือน ${formatMonthLabel(m)}</option>`).join('');
+
+      const uniqueDepts = [...new Set(appState.requisitions.map(r => r.dept).filter(Boolean))].sort();
+      const currentDept = deptSelect.value;
+      deptSelect.innerHTML = `<option value="ALL">ทุกแผนก (All Depts)</option>` +
+        uniqueDepts.map(d => `<option value="${d}" ${d === currentDept ? 'selected' : ''}>แผนก ${d}</option>`).join('');
+
+      const selectedMonth = monthSelect.value;
+      const selectedDept = deptSelect.value;
+
+      const filteredReqs = appState.requisitions.filter(r => {
+        const mOk = selectedMonth === 'ALL' || (r.date && r.date.startsWith(selectedMonth));
+        const dOk = selectedDept === 'ALL' || r.dept === selectedDept;
+        return mOk && dOk && r.status !== 'Void';
+      });
+
+      // Calculate KPIs & Breakdown by Reason Code
+      let totalDocs = filteredReqs.length;
+      let totalAmount = 0;
+      let totalQty = 0;
+      const codeMap = {}; // code -> { amount, docSet, qty }
+
+      filteredReqs.forEach(doc => {
+        totalAmount += Number(doc.totalAmount) || 0;
+        doc.items.forEach(item => {
+          const c = item.code || doc.defaultCode || '238';
+          const amt = Number(item.total) || 0;
+          const q = Number(item.qty) || 0;
+          totalQty += q;
+
+          if (!codeMap[c]) {
+            codeMap[c] = { code: c, amount: 0, docs: new Set(), qty: 0 };
+          }
+          codeMap[c].amount += amt;
+          codeMap[c].docs.add(doc.docNo);
+          codeMap[c].qty += q;
+        });
+      });
+
+      const codeStats = Object.values(codeMap).sort((a, b) => b.amount - a.amount);
+
+      document.getElementById('kpi-doc-count').textContent = totalDocs.toLocaleString();
+      document.getElementById('kpi-total-amount').textContent = '฿' + formatCurrency(totalAmount);
+      document.getElementById('kpi-item-qty').textContent = totalQty.toLocaleString();
+
+      if (codeStats.length > 0) {
+        const top = codeStats[0];
+        const info = REASON_CODES.find(r => r.code === top.code);
+        document.getElementById('kpi-top-code').textContent = `Code ${top.code} (฿${formatCurrency(top.amount)})`;
+        document.getElementById('kpi-top-code-sub').textContent = info ? info.purpose : '';
+      } else {
+        document.getElementById('kpi-top-code').textContent = '-';
+        document.getElementById('kpi-top-code-sub').textContent = 'ยังไม่มีข้อมูล';
+      }
+
+      // Render Horizontal Bars by Reason Code
+      const barsContainer = document.getElementById('dash-code-bars');
+      if (codeStats.length === 0) {
+        barsContainer.innerHTML = `<div class="py-8 text-center text-xs text-gray-400">ไม่มีข้อมูลการเบิกในช่วงเวลาที่เลือก</div>`;
+      } else {
+        const maxAmt = codeStats[0].amount || 1;
+        barsContainer.innerHTML = codeStats.map(st => {
+          const info = REASON_CODES.find(r => r.code === st.code);
+          const pctOfMax = Math.max(4, Math.round((st.amount / maxAmt) * 100));
+          const pctOfTotal = totalAmount > 0 ? ((st.amount / totalAmount) * 100).toFixed(1) : '0.0';
+          return `
+            <div>
+              <div class="flex items-center justify-between text-xs mb-1">
+                <div class="truncate pr-2">
+                  <span class="font-extrabold text-makro-red">Code ${st.code}</span>
+                  <span class="text-gray-600 ml-1.5">${info ? escapeHtml(info.purpose) : ''}</span>
+                </div>
+                <div class="whitespace-nowrap font-bold text-ios-text">
+                  ฿${formatCurrency(st.amount)} <span class="text-[11px] font-normal text-gray-400">(${pctOfTotal}%)</span>
+                </div>
+              </div>
+              <div class="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                <div class="h-full bg-makro-red rounded-full transition-all duration-500" style="width: ${pctOfMax}%"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Render Monthly Summary List (Across all docs)
+      const monthMap = {};
+      appState.requisitions.filter(d => d.status !== 'Void').forEach(doc => {
+        const ym = doc.date ? doc.date.slice(0, 7) : 'Unknown';
+        if (!monthMap[ym]) monthMap[ym] = { ym, count: 0, amount: 0 };
+        monthMap[ym].count += 1;
+        monthMap[ym].amount += Number(doc.totalAmount) || 0;
+      });
+      const monthList = Object.values(monthMap).sort((a, b) => b.ym.localeCompare(a.ym));
+      document.getElementById('dash-monthly-list').innerHTML = monthList.map(m => `
+        <div class="p-3 rounded-2xl bg-gray-50 border border-gray-200/70 flex items-center justify-between">
+          <div>
+            <div class="text-xs font-bold text-ios-text">${formatMonthLabel(m.ym)}</div>
+            <div class="text-[11px] text-ios-subtext">จำนวน ${m.count} ใบเบิก</div>
+          </div>
+          <div class="text-sm font-extrabold text-makro-red">฿${formatCurrency(m.amount)}</div>
+        </div>
+      `).join('');
+
+      // Render Detailed Summary Table
+      const tbody = document.getElementById('dash-code-tbody');
+      if (codeStats.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-gray-400">ไม่มีข้อมูล</td></tr>`;
+      } else {
+        tbody.innerHTML = codeStats.map(st => {
+          const info = REASON_CODES.find(r => r.code === st.code) || { desc: `Code ${st.code}`, purpose: '-', vat: '-' };
+          const pct = totalAmount > 0 ? ((st.amount / totalAmount) * 100).toFixed(1) : '0.0';
+          return `
+            <tr class="hover:bg-gray-50">
+              <td class="py-2.5 px-4 font-extrabold text-makro-red">${st.code}</td>
+              <td class="py-2.5 px-4 font-medium text-ios-text">${escapeHtml(info.desc)}</td>
+              <td class="py-2.5 px-4 text-gray-600">${escapeHtml(info.purpose)}</td>
+              <td class="py-2.5 px-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 font-bold text-[10px]">${info.vat}</span></td>
+              <td class="py-2.5 px-4 text-center font-semibold">${st.docs.size}</td>
+              <td class="py-2.5 px-4 text-right font-bold text-ios-text">฿${formatCurrency(st.amount)}</td>
+              <td class="py-2.5 px-4 text-right text-gray-500">${pct}%</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 8. SMART EXCEL IMPORTER (FILTER ONLY DEPT 1-10 & 33-46 FOR SPEED)
+     * =========================================================================
+     */
+    function isAllowedDept(deptVal) {
+      const d = parseInt(String(deptVal).trim(), 10);
+      if (isNaN(d)) return false;
+      return (d >= 1 && d <= 10) || (d >= 33 && d <= 46);
+    }
+
+    // ---- Pure helpers (also injected into the Web Worker, so keep them self-contained) ----
+    function parseCsv(text) {
+      const rows = []; let row = [], f = '', q = false, i = 0; const n = text.length;
+      if (text.charCodeAt(0) === 0xFEFF) i = 1;
+      for (; i < n; i++) {
+        const c = text[i];
+        if (q) {
+          if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+          else f += c;
+        } else if (c === '"') q = true;
+        else if (c === ',') { row.push(f); f = ''; }
+        else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); f = ''; rows.push(row); row = []; }
+        else f += c;
+      }
+      if (f !== '' || row.length) { row.push(f); rows.push(row); }
+      return rows;
+    }
+
+    function extractItemsFromRows(rows) {
+      let headerRowIdx = -1;
+      const colMap = { dept: -1, itemNo: -1, desc: -1, price: -1, uom: -1 };
+      for (let i = 0; i < Math.min(rows.length, 30); i++) {
+        const rowStrs = (rows[i] || []).map(c => String(c).trim().toLowerCase());
+        const itemIdx = rowStrs.findIndex(c => c === 'item no' || c === 'item no.' || c === 'item number' || c === 'item code' || c === 'item' || c === 'article');
+        const deptIdx = rowStrs.findIndex(c => c.includes('dept'));
+        if (itemIdx !== -1 && deptIdx !== -1) {
+          headerRowIdx = i;
+          colMap.dept = deptIdx;
+          colMap.itemNo = itemIdx;
+          colMap.desc = rowStrs.findIndex(c => c.includes('desc') || c.includes('name'));
+          colMap.price = rowStrs.findIndex(c => c.includes('selling') || c.includes('price') || c.includes('retail'));
+          colMap.uom = rowStrs.findIndex(c => c.includes('uom') || c.includes('pack') || c.includes('unit'));
+          break;
+        }
+      }
+      if (headerRowIdx === -1) return { error: 'NO_HEADER' };
+      const items = [];
+      let scanned = 0, skipped = 0;
+      for (let r = headerRowIdx + 1; r < rows.length; r++) {
+        const row = rows[r];
+        if (!row || row.length === 0) continue;
+        scanned++;
+        const rawDept = row[colMap.dept];
+        if (!isAllowedDept(rawDept)) { skipped++; continue; }
+        const itemNo = String(row[colMap.itemNo] || '').trim();
+        if (!itemNo) continue;
+        const rawPrice = colMap.price !== -1 ? parseFloat(String(row[colMap.price]).replace(/,/g, '')) : 0;
+        items.push({
+          dept: parseInt(String(rawDept).trim(), 10),
+          itemNo,
+          desc: colMap.desc !== -1 ? String(row[colMap.desc] || '').trim() : '',
+          uom: colMap.uom !== -1 && row[colMap.uom] ? normalizeUom(row[colMap.uom]) : 'units',
+          price: isNaN(rawPrice) ? 0 : Number(rawPrice.toFixed(2))
+        });
+      }
+      return { items, scanned, skipped };
+    }
+
+    // ---- Import UI helpers ----
+    let importTimer = null;
+    function showImportOverlay(title) {
+      const start = Date.now();
+      document.getElementById('import-overlay-title').textContent = title;
+      const sub = document.getElementById('import-overlay-sub');
+      sub.textContent = 'กรุณารอสักครู่ อย่าปิดหน้านี้';
+      document.getElementById('import-overlay').classList.remove('hidden');
+      clearInterval(importTimer);
+      importTimer = setInterval(() => { sub.textContent = `ใช้เวลา ${Math.round((Date.now() - start) / 1000)} วินาที — กรุณาอย่าปิดหน้านี้`; }, 500);
+    }
+    function hideImportOverlay() {
+      clearInterval(importTimer);
+      document.getElementById('import-overlay').classList.add('hidden');
+    }
+    function readFileBuffer(file) {
+      return new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(rd.result);
+        rd.onerror = () => reject(rd.error);
+        rd.readAsArrayBuffer(file);
+      });
+    }
+    function decodeCsvBuffer(buf) {
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+      catch (e) { return new TextDecoder('windows-874').decode(buf); } // Thai ANSI CSV from Excel
+    }
+    const XLSX_CDN = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    const XLSX_READ_OPTS = { type: 'array', dense: true, cellStyles: false, cellNF: false, cellHTML: false, cellFormula: false, sheetStubs: false };
+
+    // Parse in a Web Worker (page stays responsive); falls back to main thread if unavailable
+    function parseInBackground(kind, payload) {
+      const mainThread = () => {
+        let rows;
+        if (kind === 'csv') rows = parseCsv(payload);
+        else {
+          const wb = XLSX.read(new Uint8Array(payload), XLSX_READ_OPTS);
+          rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+        }
+        return extractItemsFromRows(rows);
+      };
+      if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || !window.URL || !URL.createObjectURL) {
+        return new Promise(res => setTimeout(() => res(mainThread()), 50));
+      }
+      return new Promise((resolve, reject) => {
+        let worker, url;
+        try {
+          const src = [isAllowedDept, normalizeUom, parseCsv, extractItemsFromRows].map(fn => fn.toString()).join('\n') + `
+            self.onmessage = function (e) {
+              try {
+                var d = e.data, rows;
+                if (d.kind === 'csv') { rows = parseCsv(d.payload); }
+                else {
+                  importScripts(d.xlsxUrl);
+                  var wb = XLSX.read(new Uint8Array(d.payload), d.opts);
+                  rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+                }
+                self.postMessage({ ok: true, result: extractItemsFromRows(rows) });
+              } catch (err) { self.postMessage({ ok: false, error: String((err && err.message) || err) }); }
+            };`;
+          url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+          worker = new Worker(url);
+        } catch (err) {
+          resolve(mainThread());
+          return;
+        }
+        const done = () => { worker.terminate(); URL.revokeObjectURL(url); };
+        worker.onmessage = (e) => {
+          done();
+          if (e.data.ok) resolve(e.data.result); else reject(new Error(e.data.error));
+        };
+        worker.onerror = () => {
+          done();
+          try { resolve(mainThread()); } catch (err) { reject(err); }
+        };
+        const transfer = kind === 'csv' ? [] : [payload];
+        worker.postMessage({ kind, payload, xlsxUrl: XLSX_CDN, opts: XLSX_READ_OPTS }, transfer);
+      });
+    }
+
+    async function handleExcelImport(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!appState.adminUnlocked) { event.target.value = ''; requireAdmin(); return; }
+      const isCsv = /\.csv$/i.test(file.name);
+      const sizeMb = (file.size / 1048576).toFixed(1);
+      showImportOverlay(`กำลังอ่านไฟล์ ${file.name} (${sizeMb} MB)`);
+      await new Promise(r => setTimeout(r, 60)); // let the overlay paint
+      try {
+        const buf = await readFileBuffer(file);
+        const parsed = isCsv
+          ? await parseInBackground('csv', decodeCsvBuffer(buf))
+          : await parseInBackground('xlsx', buf);
+
+        if (parsed.error === 'NO_HEADER') {
+          showToast('ไม่พบหัวตาราง Dept No. และ Item No ในไฟล์ กรุณาตรวจสอบรูปแบบไฟล์', 'error');
+          return;
+        }
+        document.getElementById('import-overlay-title').textContent = `กำลังบันทึก ${parsed.items.length.toLocaleString()} รายการ`;
+        await new Promise(r => setTimeout(r, 30));
+
+        // Merge into existing master (upsert + update Selling Price)
+        const itemMap = new Map();
+        appState.items.forEach(it => itemMap.set(String(it.itemNo), it));
+        let importedCount = 0, updatedPriceCount = 0;
+        for (const n of parsed.items) {
+          const existing = itemMap.get(n.itemNo);
+          if (existing) {
+            if (existing.price !== n.price && n.price > 0) updatedPriceCount++;
+            existing.dept = n.dept;
+            if (n.desc) existing.desc = n.desc;
+            if (n.price > 0) existing.price = n.price;
+            existing.uom = n.uom;
+          } else {
+            itemMap.set(n.itemNo, n);
+          }
+          importedCount++;
+        }
+        itemKeyCache = new WeakMap();
+        appState.items = Array.from(itemMap.values()).sort((a, b) => a.dept - b.dept || a.itemNo.localeCompare(b.itemNo));
+        const where = await persistItems();
+
+        updateBadgeCounts();
+        renderItemManagerTable();
+        document.getElementById('last-import-time').textContent =
+          `อัพเดทล่าสุด: ${new Date().toLocaleTimeString('th-TH')} (นำเข้า ${importedCount.toLocaleString()} รายการ จากทั้งหมด ${parsed.scanned.toLocaleString()} แถว, อัพเดทราคา ${updatedPriceCount.toLocaleString()} รายการ)`;
+        if (where !== 'fail') {
+          showToast(`นำเข้าสำเร็จ ${importedCount.toLocaleString()} รายการ (สแกน ${parsed.scanned.toLocaleString()} แถว) อัพเดทราคา ${updatedPriceCount.toLocaleString()} รายการ`, 'success');
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('อ่านไฟล์ไม่สำเร็จ: ' + (err && err.message ? err.message : 'ไฟล์ใหญ่เกินไป') + ' — ลองบันทึกเป็น .csv (UTF-8) แล้วนำเข้าใหม่', 'error');
+      } finally {
+        hideImportOverlay();
+        event.target.value = '';
+      }
+    }
+
+    // ---- Item master storage: localStorage first, IndexedDB when the list is too big ----
+    const ITEMS_IDB_MARK = '__idb__';
+    function idbOpen() {
+      return new Promise((resolve, reject) => {
+        const rq = indexedDB.open('makro_st10', 1);
+        rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+        rq.onsuccess = () => resolve(rq.result);
+        rq.onerror = () => reject(rq.error);
+      });
+    }
+    async function idbPut(key, val) {
+      const db = await idbOpen();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(val, key);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      });
+    }
+    async function idbGet(key) {
+      const db = await idbOpen();
+      return new Promise((resolve, reject) => {
+        const rq = db.transaction('kv').objectStore('kv').get(key);
+        rq.onsuccess = () => { db.close(); resolve(rq.result); };
+        rq.onerror = () => { db.close(); reject(rq.error); };
+      });
+    }
+    async function persistItems() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(appState.items));
+        return 'local';
+      } catch (quotaErr) {
+        try {
+          await idbPut('items', appState.items);
+          localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify({ [ITEMS_IDB_MARK]: true, count: appState.items.length, savedAt: Date.now() }));
+          return 'idb';
+        } catch (err) {
+          console.error(err);
+          showToast('บันทึกฐานข้อมูลสินค้าไม่สำเร็จ: พื้นที่เก็บข้อมูลของเบราว์เซอร์ไม่พอ', 'error');
+          return 'fail';
+        }
+      }
+    }
+    function loadItemsFromIdb() {
+      idbGet('items').then(arr => {
+        if (Array.isArray(arr)) {
+          appState.items = arr;
+          updateBadgeCounts();
+          renderItemManagerTable();
+        }
+      }).catch(err => console.error(err));
+    }
+
+    function renderItemManagerTable() {
+      const search = (document.getElementById('item-manager-search')?.value || '').toLowerCase();
+      const deptGroup = document.getElementById('item-dept-filter')?.value || 'ALL';
+
+      const filtered = appState.items.filter(it => {
+        const matchText = !search ||
+          it.itemNo.toLowerCase().includes(search) ||
+          it.desc.toLowerCase().includes(search) ||
+          String(it.dept) === search;
+
+        let matchDept = true;
+        if (deptGroup === '1-10') matchDept = it.dept >= 1 && it.dept <= 10;
+        if (deptGroup === '33-46') matchDept = it.dept >= 33 && it.dept <= 46;
+
+        return matchText && matchDept;
+      });
+
+      const tbody = document.getElementById('item-manager-tbody');
+      // Render up to 200 rows at a time for ultra-fast DOM performance
+      const displaySlice = filtered.slice(0, 200);
+
+      if (displaySlice.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-gray-400">ไม่พบรายการสินค้า</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = displaySlice.map(it => `
+        <tr class="hover:bg-gray-50 transition">
+          <td class="py-2.5 px-4 text-center"><span class="px-2 py-0.5 rounded bg-gray-100 font-bold text-gray-700">${it.dept}</span></td>
+          <td class="py-2.5 px-4 font-extrabold text-makro-red">${escapeHtml(it.itemNo)}</td>
+          <td class="py-2.5 px-4 font-medium text-ios-text">${escapeHtml(it.desc)}</td>
+          <td class="py-2.5 px-4 text-center text-gray-500 font-semibold">${escapeHtml(normalizeUom(it.uom))}</td>
+          <td class="py-2.5 px-4 text-right">
+            <input type="number" step="0.01" value="${Number(it.price).toFixed(2)}" ${appState.adminUnlocked ? '' : 'readonly'} onfocus="if(!appState.adminUnlocked){this.blur();requireAdmin();}" onchange="updateSingleItemPrice('${escapeHtml(it.itemNo)}', this.value)" class="w-28 px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-right font-bold text-ios-text focus:bg-white focus:border-ios-blue focus:outline-none" />
+          </td>
+          <td class="py-2.5 px-4 text-center">
+            <button type="button" onclick="deleteItemFromMaster('${escapeHtml(it.itemNo)}')" class="p-1.5 rounded-lg text-gray-400 hover:text-makro-red hover:bg-red-50 transition">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+
+      lucide.createIcons();
+    }
+
+    function updateSingleItemPrice(itemNo, newPriceStr) {
+      if (!appState.adminUnlocked) { requireAdmin(() => renderItemManagerTable()); return; }
+      const price = parseFloat(newPriceStr);
+      if (isNaN(price) || price < 0) return;
+      const item = appState.items.find(it => it.itemNo === itemNo);
+      if (item) {
+        item.price = Number(price.toFixed(2));
+        persistItems();
+        showToast(`อัพเดทราคา ${itemNo} เป็น ฿${item.price.toFixed(2)} แล้ว`, 'success');
+      }
+    }
+
+    function toggleAddNewItemModal() {
+      const drawer = document.getElementById('add-item-drawer');
+      if (drawer.classList.contains('hidden') && !appState.adminUnlocked) { requireAdmin(() => toggleAddNewItemModal()); return; }
+      document.getElementById('add-item-drawer').classList.toggle('hidden');
+    }
+
+    function saveManualNewItem() {
+      if (!appState.adminUnlocked) { requireAdmin(() => saveManualNewItem()); return; }
+      const dept = parseInt(document.getElementById('new-item-dept').value, 10);
+      const itemNo = document.getElementById('new-item-no').value.trim();
+      const desc = document.getElementById('new-item-desc').value.trim();
+      const price = parseFloat(document.getElementById('new-item-price').value) || 0;
+
+      if (!isAllowedDept(dept)) {
+        showToast('ระบบอนุญาตเฉพาะ Dept 1-10 และ 33-46 เท่านั้น', 'error');
+        return;
+      }
+      if (!itemNo || !desc) {
+        showToast('กรุณากรอก Item No. และรายละเอียดสินค้า', 'error');
+        return;
+      }
+
+      const existing = appState.items.find(it => it.itemNo === itemNo);
+      if (existing) {
+        existing.dept = dept;
+        existing.desc = desc;
+        existing.price = Number(price.toFixed(2));
+      } else {
+        appState.items.unshift({ dept, itemNo, desc, uom: 'units', price: Number(price.toFixed(2)) });
+      }
+
+      persistItems();
+      updateBadgeCounts();
+      renderItemManagerTable();
+      toggleAddNewItemModal();
+      showToast(`บันทึกสินค้า ${itemNo} เรียบร้อย`, 'success');
+    }
+
+    function deleteItemFromMaster(itemNo) {
+      if (!appState.adminUnlocked) { requireAdmin(() => deleteItemFromMaster(itemNo)); return; }
+      appState.items = appState.items.filter(it => it.itemNo !== itemNo);
+      persistItems();
+      updateBadgeCounts();
+      renderItemManagerTable();
+      showToast(`ลบสินค้า ${itemNo} แล้ว`, 'info');
+    }
+
+    /**
+     * =========================================================================
+     * 9. NAVIGATION & UTILITY HELPERS
+     * =========================================================================
+     */
+    function switchTab(tabName) {
+      const tabs = ['form', 'control', 'dashboard', 'items'];
+      tabs.forEach(t => {
+        document.getElementById(`tab-${t}`).classList.add('hidden');
+        const btn = document.getElementById(`nav-${t}`);
+        btn.classList.remove('bg-white', 'text-ios-text', 'shadow-sm', 'font-semibold');
+        btn.classList.add('text-gray-600', 'font-medium');
+      });
+
+      document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+      const activeBtn = document.getElementById(`nav-${tabName}`);
+      activeBtn.classList.add('bg-white', 'text-ios-text', 'shadow-sm', 'font-semibold');
+      activeBtn.classList.remove('text-gray-600', 'font-medium');
+
+      if (tabName === 'control') renderControlBook();
+      if (tabName === 'dashboard') renderDashboard();
+      if (tabName === 'items') renderItemManagerTable();
+      lucide.createIcons();
+      if (tabName === 'form') focusQuickSearch();
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        success: 'bg-gray-900/95 text-white border-emerald-500/40',
+        error: 'bg-makro-red text-white border-red-300',
+        info: 'bg-white/95 text-ios-text border-gray-200'
+      };
+      const icons = {
+        success: 'check-circle-2',
+        error: 'alert-circle',
+        info: 'info'
+      };
+
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-ios-lg border text-xs font-semibold transition-all duration-300 transform translate-y-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `
+        <i data-lucide="${icons[type]}" class="w-4 h-4 shrink-0"></i>
+        <span>${escapeHtml(message)}</span>
+      `;
+      container.appendChild(toast);
+      lucide.createIcons();
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function formatCurrency(num) {
+      return Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function formatShortDate(dateStr) {
+      if (!dateStr) return '';
+      const parts = dateStr.split('-');
+      if (parts.length !== 3) return dateStr;
+      return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
+    }
+
+    function formatMonthLabel(ym) {
+      if (!ym || !ym.includes('-')) return ym;
+      const [y, m] = ym.split('-');
+      const thMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+      const mIdx = parseInt(m, 10) - 1;
+      return `${thMonths[mIdx] || m} ${y}`;
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function safeRefreshIcons() {
+      try {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      } catch (e) {
+        console.warn('Lucide icon refresh skipped:', e);
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 8. UX UPGRADE: KEYBOARD FLOW · PRE-PRINT CHECK · AUTO DRAFT · VOID
+     * =========================================================================
+     */
+    function focusQuickSearch() {
+      const el = document.getElementById('quick-item-search');
+      if (el) el.focus();
+    }
+
+    function focusQtyRow(idx) {
+      const el = document.querySelector(`#requisition-items-tbody input[data-qty="${idx}"]`);
+      if (el && !el.disabled) {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.focus();
+        el.select();
+      }
+    }
+
+    function onQtyKeydown(e, idx) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.target.blur();                 // commit value (fires change -> re-render)
+        setTimeout(focusQuickSearch, 0); // back to search for the next item
+      }
+    }
+
+    // ---------- Pre-print validation ----------
+    function validateForm() {
+      const issues = [];
+      const seen = {};
+      let filled = 0;
+      appState.formRows.forEach((r, i) => {
+        if (!String(r.itemNo || '').trim() && !String(r.desc || '').trim()) return;
+        filled++;
+        if (!(Number(r.qty) > 0)) issues.push({ level: 'error', row: i, msg: `บรรทัด ${i + 1}: ยังไม่ได้ใส่จำนวน (QTY)` });
+        if (!r.code) issues.push({ level: 'error', row: i, msg: `บรรทัด ${i + 1}: ยังไม่ได้เลือก Reason Code` });
+        if (!(Number(r.price) > 0)) issues.push({ level: 'warn', row: i, msg: `บรรทัด ${i + 1}: ราคาเป็น 0 บาท — ตรวจสอบ Selling Price` });
+        if (seen[r.itemNo] !== undefined) issues.push({ level: 'warn', row: i, msg: `บรรทัด ${i + 1}: สินค้าซ้ำกับบรรทัด ${seen[r.itemNo] + 1}` });
+        else seen[r.itemNo] = i;
+      });
+      if (filled === 0) issues.push({ level: 'error', row: null, msg: 'ยังไม่มีรายการสินค้าในใบเบิก' });
+      const dept = document.getElementById('doc-dept');
+      if (dept && !dept.value.trim()) issues.push({ level: 'warn', row: null, msg: 'ยังไม่ได้ระบุแผนกที่ขอเบิก (ระบบจะใส่ SOS ให้)' });
+      const req = document.getElementById('sig-requested');
+      if (req && !req.value.trim()) issues.push({ level: 'warn', row: null, msg: 'ยังไม่ได้ระบุชื่อผู้ขอเบิก (ชื่อใต้ช่องลายเซ็นจะว่าง)' });
+      return issues;
+    }
+
+    function buildIssueMap(issues) {
+      const m = {};
+      issues.forEach(x => { if (x.row !== null) (m[x.row] = m[x.row] || []).push(x); });
+      return m;
+    }
+
+    function updateStickyBar() {
+      const rowsEl = document.getElementById('sb-rows');
+      if (!rowsEl) return;
+      const filled = appState.formRows.filter(r => String(r.itemNo || '').trim());
+      const qty = filled.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+      const total = filled.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      rowsEl.textContent = `${filled.length}/25`;
+      document.getElementById('sb-qty').textContent = qty;
+      document.getElementById('sb-total').textContent = '฿' + formatCurrency(total);
+
+      const chip = document.getElementById('sb-issues');
+      const base = 'px-2.5 py-1 rounded-full text-[11px] font-bold transition ';
+      const issues = validateForm();
+      const errs = issues.filter(i => i.level === 'error').length;
+      const warns = issues.filter(i => i.level === 'warn').length;
+      if (!filled.length) {
+        chip.className = base + 'bg-gray-100 text-gray-500';
+        chip.textContent = 'ยังไม่มีรายการ';
+      } else if (errs) {
+        chip.className = base + 'bg-red-100 text-red-700';
+        chip.textContent = `ต้องแก้ ${errs} จุด` + (warns ? ` • ควรตรวจ ${warns}` : '');
+      } else if (warns) {
+        chip.className = base + 'bg-amber-100 text-amber-800';
+        chip.textContent = `ควรตรวจ ${warns} จุด`;
+      } else {
+        chip.className = base + 'bg-emerald-100 text-emerald-700';
+        chip.textContent = '✓ พร้อมพิมพ์';
+      }
+    }
+
+    let issueContinueCb = null;
+    function openIssueModal(issues, onContinue) {
+      if (!issues.length) {
+        showToast('ตรวจแล้วไม่พบจุดที่ต้องแก้ไข — พร้อมพิมพ์', 'success');
+        return;
+      }
+      const errors = issues.filter(i => i.level === 'error');
+      const warns = issues.filter(i => i.level === 'warn');
+      issueContinueCb = (!errors.length && onContinue) ? onContinue : null;
+      document.getElementById('issue-modal-title').textContent = errors.length
+        ? `ต้องแก้ไขก่อนพิมพ์ (${errors.length} จุด)`
+        : `ตรวจสอบก่อนพิมพ์ (${warns.length} จุด)`;
+      document.getElementById('issue-modal-list').innerHTML = [...errors, ...warns].map(x => `
+        <li class="flex items-start justify-between gap-3 p-2.5 rounded-xl ${x.level === 'error' ? 'bg-red-50 text-red-800' : 'bg-amber-50 text-amber-900'}">
+          <span>${x.level === 'error' ? '⛔' : '⚠️'} ${escapeHtml(x.msg)}</span>
+          ${x.row !== null ? `<button type="button" onclick="closeIssueModal(); focusQtyRow(${x.row});" class="shrink-0 text-xs font-semibold underline">ไปที่บรรทัด</button>` : ''}
+        </li>`).join('');
+      document.getElementById('issue-modal-actions').innerHTML = `
+        <button type="button" onclick="closeIssueModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700">กลับไปแก้ไข</button>
+        ${issueContinueCb ? `<button type="button" onclick="confirmIssueContinue()" class="px-4 py-2 rounded-xl text-sm font-bold bg-makro-red hover:bg-makro-darkRed text-white">พิมพ์ต่อ</button>` : ''}`;
+      document.getElementById('issue-modal').classList.remove('hidden');
+    }
+    function closeIssueModal() { document.getElementById('issue-modal').classList.add('hidden'); }
+    function confirmIssueContinue() {
+      const cb = issueContinueCb;
+      closeIssueModal();
+      if (cb) cb();
+    }
+
+    // ---------- Auto draft ----------
+    const DRAFT_KEY = 'makro_st10_draft_v2';
+    let draftTimer = null;
+    let draftReady = false; // becomes true after the start-up restore check
+
+    function formHasContent() {
+      return appState.formRows.some(r => String(r.itemNo || '').trim() !== '');
+    }
+    function scheduleDraftSave() {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(saveDraftNow, 500);
+    }
+    function setDraftStatus(text) {
+      const el = document.getElementById('draft-status');
+      if (el) el.textContent = text;
+    }
+    function saveDraftNow() {
+      if (!draftReady || !appState.currentUser || appState.editingDocNo) return;
+      if (!formHasContent()) {
+        localStorage.removeItem(DRAFT_KEY);
+        setDraftStatus('');
+        return;
+      }
+      const draft = {
+        savedAt: Date.now(),
+        store: document.getElementById('doc-store').value,
+        dept: document.getElementById('doc-dept').value,
+        purpose: document.getElementById('doc-purpose').value,
+        defaultCode: document.getElementById('default-reason-code').value,
+        requestedBy: document.getElementById('sig-requested').value,
+        rows: appState.formRows
+      };
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+        setDraftStatus('💾 บันทึกร่างอัตโนมัติ ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }));
+      } catch (err) { /* storage full: ignore */ }
+    }
+    function clearDraft() {
+      clearTimeout(draftTimer);
+      localStorage.removeItem(DRAFT_KEY);
+      setDraftStatus('');
+    }
+    function hideDraftBanner() { document.getElementById('draft-banner').classList.add('hidden'); }
+
+    function restoreDraftIfAny() {
+      if (draftReady) return;
+      draftReady = true;
+      if (appState.editingDocNo || formHasContent()) return;
+      let d = null;
+      try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (err) { d = null; }
+      if (!d || !Array.isArray(d.rows) || !d.rows.some(r => r.itemNo)) return;
+
+      document.getElementById('doc-store').value = d.store || '10';
+      document.getElementById('doc-dept').value = d.dept || 'SOS';
+      document.getElementById('default-reason-code').value = d.defaultCode || '210';
+      updateReasonCodeHelper(d.defaultCode || '210', false);
+      document.getElementById('doc-purpose').value = d.purpose || '';
+      document.getElementById('sig-requested').value = d.requestedBy || '';
+      // refresh price / description from the current ItemList
+      appState.formRows = d.rows.map(r => {
+        const master = appState.items.find(it => it.itemNo === r.itemNo);
+        const row = { ...r, uom: normalizeUom(r.uom) };
+        if (master) { row.price = Number(master.price) || 0; row.desc = master.desc; }
+        return row;
+      });
+      renderFormRows();
+      const n = appState.formRows.filter(r => r.itemNo).length;
+      const when = new Date(d.savedAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
+      document.getElementById('draft-banner-text').textContent = `กู้คืนแบบร่างที่ค้างไว้แล้ว (${n} รายการ • บันทึกเมื่อ ${when}) — เลขที่ใบเบิกจองใหม่ให้อัตโนมัติ`;
+      document.getElementById('draft-banner').classList.remove('hidden');
+    }
+
+    function startNewFormClicked() {
+      if (!appState.editingDocNo && formHasContent()) {
+        if (!confirm('ใบเบิกนี้ยังไม่ได้บันทึก ต้องการทิ้งแบบร่างและเริ่มใบใหม่ใช่ไหม?')) return;
+      }
+      clearDraft();
+      hideDraftBanner();
+      resetNewForm();
+      focusQuickSearch();
+    }
+
+    // ---------- Printed flag, Void / Restore ----------
+    function markPrinted(docNo) {
+      const latest = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQS) || '[]');
+      const i = latest.findIndex(r => r.docNo === docNo);
+      if (i === -1) return;
+      latest[i].printedAt = new Date().toISOString();
+      latest[i].printCount = (latest[i].printCount || 0) + 1;
+      localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latest));
+      appState.requisitions = latest;
+      renderControlBook();
+    }
+
+    let voidTargetDoc = null;
+    function openVoidModal(docNo) {
+      if (!appState.adminUnlocked) { requireAdmin(() => openVoidModal(docNo)); return; }
+      voidTargetDoc = docNo;
+      document.getElementById('void-doc-no').textContent = docNo;
+      document.getElementById('void-reason').value = '';
+      document.getElementById('void-note').value = '';
+      document.getElementById('void-modal').classList.remove('hidden');
+    }
+    function closeVoidModal() {
+      document.getElementById('void-modal').classList.add('hidden');
+      voidTargetDoc = null;
+    }
+    function confirmVoid() {
+      if (!appState.adminUnlocked) { requireAdmin(() => confirmVoid()); return; }
+      const reason = document.getElementById('void-reason').value;
+      const note = document.getElementById('void-note').value.trim();
+      if (!reason) { showToast('กรุณาเลือกเหตุผลที่ยกเลิก', 'error'); return; }
+      if (reason === 'อื่นๆ' && !note) { showToast('กรุณาระบุเหตุผลในช่องหมายเหตุ', 'error'); return; }
+      const docNo = voidTargetDoc;
+      const latest = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQS) || '[]');
+      const i = latest.findIndex(r => r.docNo === docNo);
+      if (i === -1) { closeVoidModal(); return; }
+      latest[i].prevStatus = latest[i].status;
+      latest[i].status = 'Void';
+      latest[i].voidReason = reason === 'อื่นๆ' ? note : (note ? `${reason} (${note})` : reason);
+      latest[i].voidAt = new Date().toISOString();
+      latest[i].voidBy = 'ผู้ดูแล (SOS Support)';
+      localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latest));
+      appState.requisitions = latest;
+      closeVoidModal();
+      if (appState.editingDocNo === docNo) resetNewForm();
+      updateBadgeCounts();
+      renderControlBook();
+      renderDashboard();
+      showToast(`ยกเลิกใบเบิก ${docNo} แล้ว (เลขที่ยังอยู่ในสมุดคุม)`, 'success');
+    }
+    function restoreVoidedDoc(docNo) {
+      if (!appState.adminUnlocked) { requireAdmin(() => restoreVoidedDoc(docNo)); return; }
+      if (!confirm(`กู้คืนใบเบิกเลขที่ ${docNo} ใช่ไหม?`)) return;
+      const latest = JSON.parse(localStorage.getItem(STORAGE_KEYS.REQS) || '[]');
+      const i = latest.findIndex(r => r.docNo === docNo);
+      if (i === -1) return;
+      latest[i].status = latest[i].prevStatus || 'Pending';
+      delete latest[i].prevStatus; delete latest[i].voidReason; delete latest[i].voidAt; delete latest[i].voidBy;
+      localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latest));
+      appState.requisitions = latest;
+      renderControlBook();
+      renderDashboard();
+      showToast(`กู้คืนใบเบิก ${docNo} แล้ว`, 'success');
+    }
+
+    // ---------- Global listeners ----------
+    document.addEventListener('input', (e) => {
+      if (e.target.closest && e.target.closest('#tab-form') && e.target.id !== 'quick-item-search') {
+        updateStickyBar();
+        scheduleDraftSave();
+      }
+    });
+    window.addEventListener('beforeunload', saveDraftNow);
+    document.addEventListener('keydown', (e) => {
+      if (document.getElementById('app-shell').classList.contains('hidden')) return;
+      if (e.key === 'Escape') { closeIssueModal(); closeVoidModal(); closeAdminModal(); }
+      const formVisible = !document.getElementById('tab-form').classList.contains('hidden');
+      if (!formVisible) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveRequisition();
+      } else if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+        e.preventDefault();
+        focusQuickSearch();
+      }
+    });
+  </script>
+</body>
+</html>
