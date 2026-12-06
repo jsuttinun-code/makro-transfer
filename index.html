@@ -202,6 +202,15 @@
   <!-- Toast Notification Container -->
   <div id="toast-container" class="fixed top-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
 
+  <!-- Cloud sync modal -->
+  <div id="cloud-modal" class="no-print hidden fixed inset-0 z-[65] bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-ios-lg border border-ios-border p-6">
+      <h3 class="text-base font-bold text-ios-text">☁️ ฐานข้อมูลกลาง (ทุกเครื่องเห็นข้อมูลเดียวกัน)</h3>
+      <div id="cloud-modal-body" class="mt-3 text-sm text-ios-text space-y-1.5"></div>
+      <div id="cloud-modal-actions" class="mt-5 flex flex-wrap justify-end gap-2"></div>
+    </div>
+  </div>
+
   <!-- Admin password modal -->
   <div id="admin-modal" class="no-print hidden fixed inset-0 z-[65] bg-black/40 flex items-center justify-center p-4">
     <div class="w-full max-w-sm bg-white rounded-3xl shadow-ios-lg border border-ios-border p-6">
@@ -302,6 +311,7 @@
 
         <!-- Admin mode (password for Control Book / ItemList editing) -->
         <div class="flex items-center gap-2.5">
+          <button type="button" id="cloud-chip" onclick="openCloudModal()" class="px-3 py-2 rounded-xl text-xs font-semibold border bg-gray-100 border-gray-200 text-gray-600 transition">💾 เครื่องนี้เท่านั้น</button>
           <button type="button" id="admin-toggle-btn" onclick="toggleAdminLock()" title="ปลดล็อก/ล็อก การแก้ไขสมุดคุมและ ItemList" class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-semibold text-gray-700 border border-gray-200 transition">
             <span id="admin-toggle-label">🔒 โหมดผู้ดูแล: ล็อก</span>
           </button>
@@ -1244,6 +1254,19 @@
     // เปลี่ยนรหัสได้ที่บรรทัดนี้ (ไม่ต้องใส่รหัสเพื่อเข้าใช้งานหน้าสร้างใบเบิก)
     // ============================================================
     const ADMIN_PASSWORD = '1010';
+
+    // ============================================================
+    // ฐานข้อมูลกลาง: เมื่อเปิดผ่านเว็บที่ deploy บน Vercel (มี /api + Upstash Redis)
+    // ระบบจะเชื่อมต่ออัตโนมัติ ทุกเครื่องเห็นข้อมูลเดียวกัน
+    // ถ้าเปิดเป็นไฟล์เดี่ยว/ไม่มี /api จะเก็บข้อมูลในเครื่องนี้เท่านั้น
+    // ในโหมดฐานข้อมูลกลาง รหัสผ่านผู้ดูแลถูกตรวจที่เซิร์ฟเวอร์ (ตัวแปร ADMIN_PASSWORD บน Vercel)
+    // ============================================================
+    const API_BASE = '';             // ว่าง = ใช้โดเมนเดียวกับหน้าเว็บ
+    const CLOUD_SEEN_KEY = 'makro_st10_cloud_seen_v1';
+    let CLOUD_ENABLED = false;
+    try { CLOUD_ENABLED = localStorage.getItem(CLOUD_SEEN_KEY) === '1'; } catch (e) { /* ignore */ }
+    const CLOUD_POLL_MS = 30000;     // ตรวจข้อมูลใหม่ทุก 30 วินาที (เฉพาะตอนเปิดหน้าจออยู่)
+    const ADMIN_PW_KEY = 'makro_st10_admin_pw_v1';
     const ADMIN_SESSION_KEY = 'makro_st10_admin_unlocked_v1';
 
     // Unique Tab ID for Concurrency / Multi-window lock simulation
@@ -1276,8 +1299,10 @@
       dateInput.max = todayStr;
 
       // No login screen: open straight to the requisition form
-      appState.adminUnlocked = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+      appState.adminUnlocked = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1' &&
+        (!CLOUD_ENABLED || !!sessionStorage.getItem(ADMIN_PW_KEY));
       unlockAppUI();
+      cloudStart();
 
       // Listen for real-time updates from other browser tabs (Concurrency Prevention)
       window.addEventListener('storage', (e) => {
@@ -1352,13 +1377,27 @@
     }
     function submitAdminPassword() {
       const val = document.getElementById('admin-password-input').value;
+      if (CLOUD_ENABLED) {
+        document.getElementById('admin-error').textContent = 'กำลังตรวจสอบ...';
+        api('/api/auth', { method: 'POST', body: { password: val } })
+          .then(() => finishAdminUnlock(val))
+          .catch(err => {
+            document.getElementById('admin-error').textContent = err.status === 401 ? 'รหัสผ่านไม่ถูกต้อง' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบรหัสไม่ได้';
+            document.getElementById('admin-password-input').select();
+          });
+        return;
+      }
       if (val !== ADMIN_PASSWORD) {
         document.getElementById('admin-error').textContent = 'รหัสผ่านไม่ถูกต้อง';
         document.getElementById('admin-password-input').select();
         return;
       }
+      finishAdminUnlock(val);
+    }
+    function finishAdminUnlock(val) {
       appState.adminUnlocked = true;
       sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+      if (CLOUD_ENABLED) sessionStorage.setItem(ADMIN_PW_KEY, val);
       const cb = adminPendingCb;
       closeAdminModal();
       refreshAdminUI();
@@ -1368,6 +1407,7 @@
     function lockAdmin() {
       appState.adminUnlocked = false;
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      sessionStorage.removeItem(ADMIN_PW_KEY);
       refreshAdminUI();
       showToast('ล็อกโหมดผู้ดูแลแล้ว', 'info');
     }
@@ -1514,6 +1554,7 @@
       let seqState = JSON.parse(localStorage.getItem(STORAGE_KEYS.SEQ_STATE) || '{}');
       seqState[ymKey] = newVal;
       localStorage.setItem(STORAGE_KEYS.SEQ_STATE, JSON.stringify(seqState));
+      cloudPutSetting('seq_state', seqState);
       if (!appState.editingDocNo) {
         reserveNextSequence(true);
       }
@@ -1865,8 +1906,15 @@
      * 4. SAVE REQUISITION TO CONTROL BOOK & CONCURRENCY VALIDATION
      * =========================================================================
      */
-    function saveRequisition(silent = false) {
-      const docNo = document.getElementById('doc-no-input').value.trim();
+    let savingNow = false;
+    async function saveRequisition(silent = false) {
+      if (savingNow) return null;
+      savingNow = true;
+      try { return await saveRequisitionInner(silent); } finally { savingNow = false; }
+    }
+
+    async function saveRequisitionInner(silent) {
+      let docNo = document.getElementById('doc-no-input').value.trim();
       const date = enforceLockedCurrentDate();
       const store = document.getElementById('doc-store').value.trim() || '10';
       const dept = document.getElementById('doc-dept').value.trim().toUpperCase() || 'SOS';
@@ -1925,6 +1973,23 @@
       if (existingIndex !== -1) {
         latestReqs[existingIndex] = record;
       } else {
+        if (CLOUD_ENABLED) {
+          // Atomic number allocation on the shared database (unique doc_no)
+          try {
+            const asked = record.docNo;
+            await cloudInsertNewDoc(record, getYearMonthPrefix(date).prefix);
+            docNo = record.docNo;
+            document.getElementById('doc-no-input').value = docNo;
+            if (docNo !== asked) {
+              showToast(`เลขที่ ${asked} ถูกเครื่องอื่นใช้ไปแล้ว ระบบออกเลขที่ใหม่ให้เป็น ${docNo}`, 'info');
+            }
+          } catch (err) {
+            console.error(err);
+            cloud.ok = false; cloud.error = err.message; cloudUpdateChip();
+            showToast('ออกเลขที่ใบเบิกไม่ได้: เชื่อมต่อฐานข้อมูลกลางไม่ได้ (ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง)', 'error');
+            return null;
+          }
+        }
         latestReqs.unshift(record);
         // Advance sequence counter in localStorage
         const { ymKey, prefix } = getYearMonthPrefix(date);
@@ -1970,8 +2035,8 @@
       doSaveAndPrint();
     }
 
-    function doSaveAndPrint() {
-      const record = saveRequisition(true);
+    async function doSaveAndPrint() {
+      const record = await saveRequisition(true);
       if (!record) return;
       prepareAndTriggerPrint(record);
     }
@@ -2153,6 +2218,7 @@
         doc.sosSupportBy = 'SOS Support';
       }
       localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(appState.requisitions));
+      queueDocPush(docNo);
       renderControlBook();
       showToast(`อัพเดทสถานะใบเบิก ${docNo} เป็น ${doc.status}`, 'success');
     }
@@ -2523,29 +2589,47 @@
         const itemMap = new Map();
         appState.items.forEach(it => itemMap.set(String(it.itemNo), it));
         let importedCount = 0, updatedPriceCount = 0;
+        const toPush = [];
         for (const n of parsed.items) {
           const existing = itemMap.get(n.itemNo);
           if (existing) {
+            const before = existing.dept + '|' + existing.desc + '|' + existing.price + '|' + existing.uom;
             if (existing.price !== n.price && n.price > 0) updatedPriceCount++;
             existing.dept = n.dept;
             if (n.desc) existing.desc = n.desc;
             if (n.price > 0) existing.price = n.price;
             existing.uom = n.uom;
+            if (before !== existing.dept + '|' + existing.desc + '|' + existing.price + '|' + existing.uom) toPush.push(existing);
           } else {
             itemMap.set(n.itemNo, n);
+            toPush.push(n);
           }
           importedCount++;
         }
         itemKeyCache = new WeakMap();
         appState.items = Array.from(itemMap.values()).sort((a, b) => a.dept - b.dept || a.itemNo.localeCompare(b.itemNo));
         const where = await persistItems();
+        let cloudNote = '';
+        if (CLOUD_ENABLED && toPush.length) {
+          try {
+            await cloudPushItems(toPush, (done, total) => {
+              document.getElementById('import-overlay-title').textContent = `กำลังส่งขึ้นระบบกลาง ${done.toLocaleString()} / ${total.toLocaleString()}`;
+            });
+            cloudNote = ' และส่งขึ้นระบบกลางแล้ว';
+          } catch (cerr) {
+            console.error(cerr);
+            cloudNote = ' (ส่งขึ้นระบบกลางไม่สำเร็จ จะลองส่งซ้ำอัตโนมัติเมื่อเชื่อมต่อได้)';
+            cloud.ok = false; cloud.error = cerr.message;
+          }
+        }
 
         updateBadgeCounts();
         renderItemManagerTable();
         document.getElementById('last-import-time').textContent =
           `อัพเดทล่าสุด: ${new Date().toLocaleTimeString('th-TH')} (นำเข้า ${importedCount.toLocaleString()} รายการ จากทั้งหมด ${parsed.scanned.toLocaleString()} แถว, อัพเดทราคา ${updatedPriceCount.toLocaleString()} รายการ)`;
         if (where !== 'fail') {
-          showToast(`นำเข้าสำเร็จ ${importedCount.toLocaleString()} รายการ (สแกน ${parsed.scanned.toLocaleString()} แถว) อัพเดทราคา ${updatedPriceCount.toLocaleString()} รายการ`, 'success');
+          showToast(`นำเข้าสำเร็จ ${importedCount.toLocaleString()} รายการ (สแกน ${parsed.scanned.toLocaleString()} แถว) อัพเดทราคา ${updatedPriceCount.toLocaleString()} รายการ${cloudNote}`, 'success');
+          cloudUpdateChip();
         }
       } catch (err) {
         console.error(err);
@@ -2663,6 +2747,7 @@
       if (item) {
         item.price = Number(price.toFixed(2));
         persistItems();
+        cloudQueueItem(item.itemNo, 'up');
         showToast(`อัพเดทราคา ${itemNo} เป็น ฿${item.price.toFixed(2)} แล้ว`, 'success');
       }
     }
@@ -2699,6 +2784,7 @@
       }
 
       persistItems();
+      cloudQueueItem(itemNo, 'up');
       updateBadgeCounts();
       renderItemManagerTable();
       toggleAddNewItemModal();
@@ -2709,6 +2795,7 @@
       if (!appState.adminUnlocked) { requireAdmin(() => deleteItemFromMaster(itemNo)); return; }
       appState.items = appState.items.filter(it => it.itemNo !== itemNo);
       persistItems();
+      cloudQueueItem(itemNo, 'del');
       updateBadgeCounts();
       renderItemManagerTable();
       showToast(`ลบสินค้า ${itemNo} แล้ว`, 'info');
@@ -3012,6 +3099,7 @@
       latest[i].printCount = (latest[i].printCount || 0) + 1;
       localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latest));
       appState.requisitions = latest;
+      queueDocPush(docNo);
       renderControlBook();
     }
 
@@ -3045,6 +3133,7 @@
       latest[i].voidBy = 'ผู้ดูแล (SOS Support)';
       localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latest));
       appState.requisitions = latest;
+      queueDocPush(docNo);
       closeVoidModal();
       if (appState.editingDocNo === docNo) resetNewForm();
       updateBadgeCounts();
@@ -3062,6 +3151,7 @@
       delete latest[i].prevStatus; delete latest[i].voidReason; delete latest[i].voidAt; delete latest[i].voidBy;
       localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(latest));
       appState.requisitions = latest;
+      queueDocPush(docNo);
       renderControlBook();
       renderDashboard();
       showToast(`กู้คืนใบเบิก ${docNo} แล้ว`, 'success');
@@ -3077,7 +3167,7 @@
     window.addEventListener('beforeunload', saveDraftNow);
     document.addEventListener('keydown', (e) => {
       if (document.getElementById('app-shell').classList.contains('hidden')) return;
-      if (e.key === 'Escape') { closeIssueModal(); closeVoidModal(); closeAdminModal(); }
+      if (e.key === 'Escape') { closeIssueModal(); closeVoidModal(); closeAdminModal(); closeCloudModal(); }
       const formVisible = !document.getElementById('tab-form').classList.contains('hidden');
       if (!formVisible) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -3088,6 +3178,349 @@
         focusQuickSearch();
       }
     });
+
+    /**
+     * =========================================================================
+     * 10. CLOUD SYNC (Vercel /api + Upstash Redis) — shared data across machines
+     *   - Local browser storage stays as a fast offline cache
+     *   - New document numbers are allocated atomically on the server
+     *   - Admin writes are verified server-side (ADMIN_PASSWORD env var)
+     *   - Changes are pushed through an outbox that retries until sent
+     *   - Other machines' changes are pulled when the global version changes
+     * =========================================================================
+     */
+    const CLOUD_META_KEY = 'makro_st10_cloud_meta_v2';
+    const CLOUD_OUTBOX_KEY = 'makro_st10_cloud_outbox_v2';
+    const NUM_BUCKETS = 256;
+    const cloud = { ok: null, syncing: false, flushing: false, lastOkAt: null, error: '', progress: '', misconfigured: false,
+                    ver: null, docSince: 0, bver: {}, seqJson: '',
+                    outDocs: new Set(), outItems: new Map(), outSettings: {} };
+
+    function bucketOf(itemNo) {
+      let h = 0; const t = String(itemNo);
+      for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
+      return h % NUM_BUCKETS;
+    }
+
+    async function api(path, opt = {}) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), opt.timeout || 30000);
+      const headers = { 'Content-Type': 'application/json' };
+      const pw = sessionStorage.getItem(ADMIN_PW_KEY);
+      if (pw) headers['x-admin-password'] = encodeURIComponent(pw);
+      try {
+        const res = await fetch(API_BASE + path, {
+          method: opt.method || 'GET', headers,
+          body: opt.body === undefined ? undefined : JSON.stringify(opt.body),
+          signal: ctrl.signal, cache: 'no-store'
+        });
+        const txt = await res.text();
+        let json = null; try { json = txt ? JSON.parse(txt) : null; } catch (e) { /* not json */ }
+        if (!res.ok) {
+          const e = new Error((json && json.error) || `HTTP ${res.status}`);
+          e.status = res.status; throw e;
+        }
+        return json;
+      } finally { clearTimeout(timer); }
+    }
+
+    function cloudLoadMeta() {
+      try {
+        const m = JSON.parse(localStorage.getItem(CLOUD_META_KEY) || '{}');
+        cloud.ver = m.ver ?? null; cloud.docSince = m.docSince || 0; cloud.bver = m.bver || {}; cloud.seqJson = m.seqJson || '';
+      } catch (e) { /* ignore */ }
+      try {
+        const o = JSON.parse(localStorage.getItem(CLOUD_OUTBOX_KEY) || '{}');
+        cloud.outDocs = new Set(o.docs || []); cloud.outItems = new Map(Object.entries(o.items || {})); cloud.outSettings = o.settings || {};
+      } catch (e) { /* ignore */ }
+    }
+    function cloudSaveMeta() { try { localStorage.setItem(CLOUD_META_KEY, JSON.stringify({ ver: cloud.ver, docSince: cloud.docSince, bver: cloud.bver, seqJson: cloud.seqJson })); } catch (e) { /* ignore */ } }
+    function cloudSaveOutbox() { try { localStorage.setItem(CLOUD_OUTBOX_KEY, JSON.stringify({ docs: [...cloud.outDocs], items: Object.fromEntries(cloud.outItems), settings: cloud.outSettings })); } catch (e) { /* ignore */ } }
+    function cloudPending() { return cloud.outDocs.size + cloud.outItems.size + Object.keys(cloud.outSettings).length; }
+
+    function cloudUpdateChip() {
+      const el = document.getElementById('cloud-chip');
+      if (!el) return;
+      const base = 'px-3 py-2 rounded-xl text-xs font-semibold border transition ';
+      if (!CLOUD_ENABLED) {
+        el.className = base + (cloud.misconfigured ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-gray-100 border-gray-200 text-gray-600');
+        el.textContent = cloud.misconfigured ? '⚠️ ยังไม่ได้เชื่อม Redis' : '💾 เครื่องนี้เท่านั้น';
+        return;
+      }
+      const pend = cloudPending();
+      if (cloud.syncing && cloud.progress) { el.className = base + 'bg-blue-50 border-blue-200 text-blue-700'; el.textContent = '☁️ ' + cloud.progress; return; }
+      if (cloud.ok === false) { el.className = base + 'bg-red-50 border-red-200 text-red-700'; el.textContent = '⚠️ ออฟไลน์ — ใช้ข้อมูลในเครื่อง' + (pend ? ` • รอส่ง ${pend}` : ''); return; }
+      if (cloud.ok && cloud.lastOkAt) {
+        const t = new Date(cloud.lastOkAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+        el.className = base + (pend ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700');
+        el.textContent = `☁️ ซิงค์แล้ว ${t}` + (pend ? ` • รอส่ง ${pend}` : '');
+        return;
+      }
+      el.className = base + 'bg-blue-50 border-blue-200 text-blue-700';
+      el.textContent = '☁️ กำลังเชื่อมต่อ...';
+    }
+
+    // ---- allocate a new document number on the server (atomic; auto-renumber on clash) ----
+    async function cloudInsertNewDoc(record, prefix) {
+      const r = await api('/api/docs', { method: 'POST', body: { doc: record, mode: 'new', prefix } });
+      record.docNo = r.doc.docNo;
+      return record;
+    }
+
+    // ---- outbox ----
+    function queueDocPush(docNo) {
+      if (!CLOUD_ENABLED) return;
+      cloud.outDocs.add(docNo); cloudSaveOutbox(); cloudUpdateChip(); cloudFlush();
+    }
+    function cloudQueueItem(itemNo, op) {
+      if (!CLOUD_ENABLED) return;
+      cloud.outItems.set(String(itemNo), op); cloudSaveOutbox(); cloudUpdateChip(); cloudFlush();
+    }
+    const itemPayload = (it) => ({ itemNo: String(it.itemNo), dept: it.dept, desc: it.desc || '', uom: it.uom || 'units', price: it.price });
+
+    async function cloudPushItems(list, onProgress, mode) {
+      const CH = 5000, total = list.length;
+      let done = 0;
+      for (let i = 0; i < total; i += CH) {
+        const chunk = list.slice(i, i + CH);
+        try {
+          await api('/api/items', { method: 'POST', body: { upserts: chunk.map(itemPayload), mode }, timeout: 60000 });
+        } catch (e) {
+          if (mode !== 'ignore') { for (let j = i; j < total; j++) cloud.outItems.set(String(list[j].itemNo), 'up'); cloudSaveOutbox(); }
+          throw e;
+        }
+        done += chunk.length;
+        if (onProgress) onProgress(done, total);
+      }
+    }
+    async function cloudPutSetting(key, value) {
+      if (!CLOUD_ENABLED) return;
+      try { await api('/api/settings', { method: 'POST', body: { key, value } }); cloud.seqJson = JSON.stringify(value); cloudSaveMeta(); }
+      catch (e) { cloud.outSettings[key] = value; cloudSaveOutbox(); cloud.error = e.message; cloudUpdateChip(); }
+    }
+
+    async function cloudFlush() {
+      if (!CLOUD_ENABLED || cloud.flushing) return true;
+      cloud.flushing = true;
+      let blocked = false;
+      try {
+        for (const no of [...cloud.outDocs]) {
+          const doc = appState.requisitions.find(r => r.docNo === no);
+          if (!doc) { cloud.outDocs.delete(no); continue; }
+          try { await api('/api/docs', { method: 'POST', body: { doc, mode: 'update' } }); cloud.outDocs.delete(no); }
+          catch (e) { if (e.status === 401) { blocked = true; cloud.error = 'ต้องปลดล็อกโหมดผู้ดูแลก่อนจึงส่งขึ้นระบบกลางได้'; } else throw e; }
+        }
+        cloudSaveOutbox();
+        if (cloud.outItems.size) {
+          const entries = [...cloud.outItems.entries()];
+          const upserts = [], deletes = [];
+          entries.forEach(([no, op]) => {
+            if (op === 'del') deletes.push(no);
+            else { const it = appState.items.find(i => String(i.itemNo) === no); if (it) upserts.push(itemPayload(it)); }
+          });
+          try {
+            for (let i = 0; i < Math.max(upserts.length, 1); i += 5000) {
+              await api('/api/items', { method: 'POST', body: { upserts: upserts.slice(i, i + 5000), deletes: i === 0 ? deletes : [] }, timeout: 60000 });
+            }
+            entries.forEach(([no]) => cloud.outItems.delete(no));
+          } catch (e) { if (e.status === 401) { blocked = true; cloud.error = 'ต้องปลดล็อกโหมดผู้ดูแลก่อนจึงส่งขึ้นระบบกลางได้'; } else throw e; }
+          cloudSaveOutbox();
+        }
+        for (const key of Object.keys(cloud.outSettings)) {
+          try { await api('/api/settings', { method: 'POST', body: { key, value: cloud.outSettings[key] } }); delete cloud.outSettings[key]; }
+          catch (e) { if (e.status === 401) { blocked = true; } else throw e; }
+        }
+        cloudSaveOutbox();
+        cloud.ok = true; if (!blocked) cloud.error = ''; cloud.lastOkAt = Date.now();
+        return true;
+      } catch (e) {
+        cloud.ok = false; cloud.error = e.message;
+        return false;
+      } finally { cloud.flushing = false; cloudUpdateChip(); }
+    }
+
+    // ---- pull ----
+    async function cloudPullDocs() {
+      const list = appState.requisitions.slice();
+      let changed = false;
+      for (;;) {
+        const r = await api('/api/docs?since=' + cloud.docSince);
+        for (const d of r.docs) {
+          if (cloud.outDocs.has(d.docNo)) continue;
+          const i = list.findIndex(x => x.docNo === d.docNo);
+          if (i === -1) { list.push(d.data); changed = true; }
+          else if (JSON.stringify(list[i]) !== JSON.stringify(d.data)) { list[i] = d.data; changed = true; }
+        }
+        cloud.docSince = r.max;
+        if (!r.more) break;
+      }
+      if (changed) {
+        list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || String(b.docNo).localeCompare(String(a.docNo)));
+        appState.requisitions = list;
+        localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(list));
+        updateBadgeCounts(); renderControlBook(); renderDashboard();
+        if (!appState.editingDocNo) {
+          const cur = document.getElementById('doc-no-input').value;
+          if (list.some(d => d.docNo === cur)) reserveNextSequence(false);
+        }
+      }
+    }
+    async function cloudPullSettings() {
+      const r = await api('/api/settings');
+      const v = r && r.values && r.values.seq_state;
+      if (v === undefined) return;
+      const js = JSON.stringify(v);
+      if (js !== cloud.seqJson) {
+        localStorage.setItem(STORAGE_KEYS.SEQ_STATE, js);
+        cloud.seqJson = js;
+        if (!appState.editingDocNo) reserveNextSequence(false);
+      }
+    }
+    async function cloudPullItems() {
+      const { vers } = await api('/api/items?vers=1');
+      const changedB = Object.keys(vers).filter(b => cloud.bver[b] !== vers[b]);
+      if (!changedB.length) return;
+      const fresh = {};
+      for (let i = 0; i < changedB.length; i += 12) {
+        const grp = changedB.slice(i, i + 12);
+        const r = await api('/api/items?b=' + grp.join(','), { timeout: 60000 });
+        grp.forEach(b => { fresh[b] = r.buckets[b] || {}; });
+        cloud.progress = `กำลังดาวน์โหลด ItemList ${Math.min(i + 12, changedB.length)}/${changedB.length} ส่วน...`; cloudUpdateChip();
+      }
+      cloud.progress = '';
+      const setB = new Set(changedB);
+      const keep = appState.items.filter(it => !setB.has('b' + bucketOf(it.itemNo)) || cloud.outItems.has(String(it.itemNo)));
+      for (const b of changedB) {
+        for (const [no, v] of Object.entries(fresh[b])) {
+          if (cloud.outItems.has(no)) continue;
+          keep.push({ dept: v[0], itemNo: no, desc: v[1] || '', uom: normalizeUom(v[2]), price: Number(v[3]) || 0 });
+        }
+      }
+      keep.sort((a, b) => a.dept - b.dept || String(a.itemNo).localeCompare(String(b.itemNo)));
+      appState.items = keep;
+      itemKeyCache = new WeakMap();
+      await persistItems();
+      changedB.forEach(b => { cloud.bver[b] = vers[b]; });
+      updateBadgeCounts(); renderItemManagerTable();
+    }
+
+    // Remove the built-in demo data the first time this machine joins the shared database
+    function purgeDemoSeeds() {
+      if (cloud.ver !== null || cloud.docSince) return;
+      const demoDocs = new Map(DEFAULT_REQUISITIONS.map(d => [d.docNo, d.createdAt]));
+      appState.requisitions = appState.requisitions.filter(d => !(demoDocs.has(d.docNo) && demoDocs.get(d.docNo) === d.createdAt));
+      const demoItems = new Map(DEFAULT_ITEMS.map(i => [String(i.itemNo), i.desc + '|' + i.price]));
+      appState.items = appState.items.filter(i => demoItems.get(String(i.itemNo)) !== i.desc + '|' + i.price);
+      localStorage.setItem(STORAGE_KEYS.REQS, JSON.stringify(appState.requisitions));
+      persistItems(); updateBadgeCounts(); renderControlBook(); renderItemManagerTable();
+    }
+
+    async function cloudSync(force = false) {
+      if (!CLOUD_ENABLED || cloud.syncing) return;
+      if (document.hidden && !force && cloud.lastOkAt) return;
+      cloud.syncing = true; cloudUpdateChip();
+      try {
+        if (!(await cloudFlush())) throw new Error(cloud.error || 'flush failed');
+        const { ver } = await api('/api/ver');
+        if (force || ver !== cloud.ver) {
+          await cloudPullDocs();
+          await cloudPullSettings();
+          await cloudPullItems();
+          cloud.ver = ver; cloudSaveMeta();
+        }
+        cloud.ok = true; cloud.error = ''; cloud.lastOkAt = Date.now();
+      } catch (e) {
+        console.error(e);
+        cloud.ok = false; cloud.error = e.message;
+      } finally { cloud.syncing = false; cloud.progress = ''; cloudSaveMeta(); cloudUpdateChip(); }
+    }
+
+    async function cloudDetect() {
+      try {
+        const r = await api('/api/ping', { timeout: 8000 });
+        if (r && r.ok && r.redis) { CLOUD_ENABLED = true; cloud.misconfigured = false; try { localStorage.setItem(CLOUD_SEEN_KEY, '1'); } catch (e) { /* ignore */ } return true; }
+        if (r && r.ok && !r.redis && !CLOUD_ENABLED) cloud.misconfigured = true;
+      } catch (e) { /* no /api here (local file / static host) */ }
+      return CLOUD_ENABLED;
+    }
+
+    async function cloudStart() {
+      cloudLoadMeta();
+      cloudUpdateChip();
+      await cloudDetect();
+      cloudUpdateChip();
+      if (!CLOUD_ENABLED) return;
+      appState.adminUnlocked = appState.adminUnlocked && !!sessionStorage.getItem(ADMIN_PW_KEY);
+      purgeDemoSeeds();
+      refreshAdminUI();
+      await cloudSync(true);
+      setInterval(() => cloudSync(), CLOUD_POLL_MS);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) cloudSync(); });
+      window.addEventListener('online', () => cloudSync(true));
+    }
+
+    // ---- sync modal ----
+    function openCloudModal() {
+      const body = document.getElementById('cloud-modal-body');
+      const actions = document.getElementById('cloud-modal-actions');
+      if (!CLOUD_ENABLED) {
+        body.innerHTML = cloud.misconfigured
+          ? `<p>พบเซิร์ฟเวอร์ แต่ <b>ยังไม่ได้เชื่อมต่อ Redis</b> กับโปรเจกต์ Vercel นี้</p><p class="text-xs text-ios-subtext">ไปที่ Vercel → Storage → เชื่อม Upstash Redis → Redeploy (ดูขั้นตอนใน README.md)</p>`
+          : `<p>ตอนนี้ข้อมูลเก็บ <b>เฉพาะในเบราว์เซอร์ของเครื่องนี้</b> เครื่องอื่นจะไม่เห็นข้อมูลร่วมกัน</p><p class="text-xs text-ios-subtext">ต้องเปิดผ่านเว็บที่ deploy บน Vercel และเชื่อม Upstash Redis (ขั้นตอนอยู่ใน README.md)</p>`;
+        actions.innerHTML = `<button type="button" onclick="closeCloudModal()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700">ปิด</button>`;
+      } else {
+        const t = cloud.lastOkAt ? new Date(cloud.lastOkAt).toLocaleString('th-TH') : '-';
+        body.innerHTML = `
+          <div>สถานะ: <b>${cloud.ok === false ? '⚠️ เชื่อมต่อไม่ได้' : (cloud.ok ? '✅ เชื่อมต่อแล้ว' : 'กำลังเชื่อมต่อ...')}</b></div>
+          <div>ซิงค์ล่าสุด: ${escapeHtml(t)}</div>
+          <div>รอส่งขึ้นระบบกลาง: ${cloudPending()} รายการ</div>
+          <div>ใบเบิกในเครื่อง: ${appState.requisitions.length.toLocaleString()} • สินค้า: ${appState.items.length.toLocaleString()}</div>
+          <div class="text-xs text-ios-subtext">ตรวจข้อมูลใหม่ทุก ${Math.round(CLOUD_POLL_MS / 1000)} วินาที (เฉพาะตอนเปิดหน้าจออยู่)</div>
+          ${cloud.error ? `<div class="text-xs text-makro-red break-all">${escapeHtml(cloud.error)}</div>` : ''}`;
+        actions.innerHTML = `
+          <button type="button" onclick="closeCloudModal()" class="px-3 py-2 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700">ปิด</button>
+          <button type="button" onclick="cloudResetAndPull()" class="px-3 py-2 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700">ดาวน์โหลดใหม่ทั้งหมด</button>
+          <button type="button" onclick="requireAdmin(cloudUploadLocalAll)" class="px-3 py-2 rounded-xl text-sm font-semibold bg-amber-100 hover:bg-amber-200 text-amber-900">ส่งข้อมูลเครื่องนี้ขึ้นระบบกลาง 🔒</button>
+          <button type="button" onclick="closeCloudModal(); cloudSync(true);" class="px-3 py-2 rounded-xl text-sm font-bold bg-makro-red hover:bg-makro-darkRed text-white">ซิงค์ตอนนี้</button>`;
+      }
+      document.getElementById('cloud-modal').classList.remove('hidden');
+    }
+    function closeCloudModal() { document.getElementById('cloud-modal').classList.add('hidden'); }
+
+    async function cloudResetAndPull() {
+      cloud.ver = null; cloud.docSince = 0; cloud.bver = {}; cloud.seqJson = ''; cloudSaveMeta();
+      closeCloudModal();
+      await cloudSync(true);
+      showToast(cloud.ok ? 'ดาวน์โหลดข้อมูลจากระบบกลางใหม่ทั้งหมดแล้ว' : 'ดาวน์โหลดไม่สำเร็จ ตรวจสอบการเชื่อมต่อ', cloud.ok ? 'success' : 'error');
+    }
+
+    // One-time migration: push what this machine already has (never overwrites existing server rows)
+    async function cloudUploadLocalAll() {
+      if (!CLOUD_ENABLED) return;
+      closeCloudModal();
+      if (!confirm(`ส่งข้อมูลในเครื่องนี้ขึ้นระบบกลาง\n- ใบเบิก ${appState.requisitions.length.toLocaleString()} ใบ\n- สินค้า ${appState.items.length.toLocaleString()} รายการ\n\nรายการที่มีอยู่แล้วในระบบกลางจะไม่ถูกเขียนทับ ดำเนินการต่อไหม?`)) return;
+      showImportOverlay('กำลังส่งข้อมูลเครื่องนี้ขึ้นระบบกลาง');
+      try {
+        const docs = appState.requisitions.slice();
+        for (let i = 0; i < docs.length; i += 100) {
+          await api('/api/docs', { method: 'POST', body: { docs: docs.slice(i, i + 100), mode: 'import' }, timeout: 60000 });
+          document.getElementById('import-overlay-title').textContent = `ส่งใบเบิก ${Math.min(i + 100, docs.length)} / ${docs.length}`;
+        }
+        await cloudPushItems(appState.items, (d, t) => {
+          document.getElementById('import-overlay-title').textContent = `ส่งสินค้า ${d.toLocaleString()} / ${t.toLocaleString()}`;
+        }, 'ignore');
+        const seqRaw = localStorage.getItem(STORAGE_KEYS.SEQ_STATE);
+        const existing = await api('/api/settings');
+        if (seqRaw && !(existing.values && existing.values.seq_state)) await cloudPutSetting('seq_state', JSON.parse(seqRaw));
+        cloud.ver = null; cloud.docSince = 0; cloud.bver = {}; cloudSaveMeta();
+        document.getElementById('import-overlay-title').textContent = 'กำลังซิงค์ข้อมูลกลับมา';
+        await cloudSync(true);
+        showToast('ส่งข้อมูลเครื่องนี้ขึ้นระบบกลางเรียบร้อย', 'success');
+      } catch (e) {
+        console.error(e);
+        showToast('ส่งข้อมูลไม่สำเร็จ: ' + e.message, 'error');
+      } finally { hideImportOverlay(); }
+    }
   </script>
 </body>
 </html>
