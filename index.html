@@ -271,7 +271,7 @@
   <div id="app-shell" class="flex-1 flex flex-col">
     <!-- Top Glassmorphic Navigation Bar -->
     <header class="sticky top-0 z-30 glass-nav border-b border-ios-border/80">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2 min-h-16 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <!-- Brand & Store Info -->
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-2xl bg-makro-red flex items-center justify-center text-white font-extrabold text-lg shadow-sm">
@@ -289,7 +289,7 @@
         </div>
 
         <!-- Center Navigation Pills -->
-        <nav class="flex items-center bg-gray-200/70 p-1 rounded-2xl overflow-x-auto max-w-full">
+        <nav class="flex items-center justify-center flex-wrap bg-gray-200/70 p-1 rounded-2xl order-last xl:order-none w-full xl:w-auto">
           <button onclick="switchTab('form')" id="nav-form" class="nav-tab px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 whitespace-nowrap bg-white text-ios-text shadow-sm">
             <i data-lucide="file-plus-2" class="w-4 h-4 text-makro-red"></i>
             <span>สร้างใบเบิก</span>
@@ -311,9 +311,9 @@
 
         <!-- Admin mode (password for Control Book / ItemList editing) -->
         <div class="flex items-center gap-2.5">
-          <button type="button" id="cloud-chip" onclick="openCloudModal()" class="px-3 py-2 rounded-xl text-xs font-semibold border bg-gray-100 border-gray-200 text-gray-600 transition">💾 เครื่องนี้เท่านั้น</button>
-          <button type="button" id="admin-toggle-btn" onclick="toggleAdminLock()" title="ปลดล็อก/ล็อก การแก้ไขสมุดคุมและ ItemList" class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-semibold text-gray-700 border border-gray-200 transition">
-            <span id="admin-toggle-label">🔒 โหมดผู้ดูแล: ล็อก</span>
+          <button type="button" id="cloud-chip" onclick="openCloudModal()" class="px-3 py-2 rounded-xl text-xs font-semibold border bg-gray-100 border-gray-200 text-gray-600 transition whitespace-nowrap">💾 เครื่องนี้เท่านั้น</button>
+          <button type="button" id="admin-toggle-btn" onclick="toggleAdminLock()" title="โหมดผู้ดูแล — กดเพื่อปลดล็อก/ล็อก การแก้ไขสมุดคุมและ ItemList" class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-semibold text-gray-700 border border-gray-200 transition whitespace-nowrap">
+            <span id="admin-toggle-label">🔒 ผู้ดูแล: ล็อก</span>
           </button>
         </div>
       </div>
@@ -1417,7 +1417,7 @@
     function refreshAdminUI() {
       const on = appState.adminUnlocked;
       const label = document.getElementById('admin-toggle-label');
-      if (label) label.textContent = on ? '🔓 โหมดผู้ดูแล: ปลดล็อกแล้ว (กดเพื่อล็อก)' : '🔒 โหมดผู้ดูแล: ล็อก';
+      if (label) label.textContent = on ? '🔓 ผู้ดูแล: ปลดล็อกแล้ว' : '🔒 ผู้ดูแล: ล็อก';
       document.querySelectorAll('.admin-banner').forEach(el => {
         el.className = 'admin-banner no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs border ' +
           (on ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-900');
@@ -3241,7 +3241,7 @@
     function cloudUpdateChip() {
       const el = document.getElementById('cloud-chip');
       if (!el) return;
-      const base = 'px-3 py-2 rounded-xl text-xs font-semibold border transition ';
+      const base = 'px-3 py-2 rounded-xl text-xs font-semibold border transition whitespace-nowrap ';
       if (!CLOUD_ENABLED) {
         el.className = base + (cloud.misconfigured ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-gray-100 border-gray-200 text-gray-600');
         el.textContent = cloud.misconfigured ? '⚠️ ยังไม่ได้เชื่อม Redis' : '💾 เครื่องนี้เท่านั้น';
@@ -3249,7 +3249,7 @@
       }
       const pend = cloudPending();
       if (cloud.syncing && cloud.progress) { el.className = base + 'bg-blue-50 border-blue-200 text-blue-700'; el.textContent = '☁️ ' + cloud.progress; return; }
-      if (cloud.ok === false) { el.className = base + 'bg-red-50 border-red-200 text-red-700'; el.textContent = '⚠️ ออฟไลน์ — ใช้ข้อมูลในเครื่อง' + (pend ? ` • รอส่ง ${pend}` : ''); return; }
+      if (cloud.ok === false) { el.className = base + 'bg-red-50 border-red-200 text-red-700'; el.textContent = '⚠️ ออฟไลน์' + (pend ? ` • รอส่ง ${pend}` : ''); return; }
       if (cloud.ok && cloud.lastOkAt) {
         const t = new Date(cloud.lastOkAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
         el.className = base + (pend ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700');
@@ -3385,7 +3385,7 @@
         const grp = changedB.slice(i, i + 12);
         const r = await api('/api/items?b=' + grp.join(','), { timeout: 60000 });
         grp.forEach(b => { fresh[b] = r.buckets[b] || {}; });
-        cloud.progress = `กำลังดาวน์โหลด ItemList ${Math.min(i + 12, changedB.length)}/${changedB.length} ส่วน...`; cloudUpdateChip();
+        cloud.progress = `ดาวน์โหลด ${Math.min(i + 12, changedB.length)}/${changedB.length}`; cloudUpdateChip();
       }
       cloud.progress = '';
       const setB = new Set(changedB);
