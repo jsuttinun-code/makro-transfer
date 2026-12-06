@@ -1,0 +1,6 @@
+{
+  "name": "makro-transfer-requisition",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Makro Store 10 - Transfer / Purchase Requisition (static front-end + Vercel API + Upstash Redis)"
+}
